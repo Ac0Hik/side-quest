@@ -1,8 +1,9 @@
+import { useState, type FormEvent } from 'react';
 import { plural, shortAgo, shortDate } from '../core/format';
 import { fieldLabel } from '../core/reducer';
 import type { Conflict, DeleteConflict, EventDraft, FieldConflict } from '../core/types';
 import { useStore } from '../store/store';
-import { BackLink, Empty, ScreenHead, SectionLabel } from '../ui/bits';
+import { BackLink, ConfirmButton, Empty, ScreenHead, SectionLabel } from '../ui/bits';
 import { useToast } from '../ui/toast';
 import { TransferButtons } from '../ui/transfer';
 
@@ -106,6 +107,91 @@ function ConflictCard({ c }: { c: Conflict }) {
   );
 }
 
+const TOKEN_URL = 'https://github.com/settings/personal-access-tokens/new';
+
+function CloudSync() {
+  const { cloud, connectCloud, disconnectCloud, syncCloud, now } = useStore();
+  const flash = useToast();
+  const [repo, setRepo] = useState('');
+  const [token, setToken] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const connect = async (e: FormEvent): Promise<void> => {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      await connectCloud(repo, token);
+      setToken('');
+      flash('Connected to GitHub');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not connect.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (cloud.repo === null) {
+    return (
+      <form className="stack-md" onSubmit={(e) => void connect(e)}>
+        <ol className="steps">
+          <li>
+            On GitHub, create a <strong>private</strong> repo for your data, for example <code>side-quest-data</code>.
+          </li>
+          <li>
+            <a href={TOKEN_URL} target="_blank" rel="noreferrer">
+              Create a fine-grained token
+            </a>
+            : under <em>Only select repositories</em> pick that repo, and set <em>Contents</em> to <em>Read and write</em>.
+          </li>
+          <li>Paste both here, then do the same on your other device.</li>
+        </ol>
+        <label className="field">
+          <span className="mono-label">DATA REPO</span>
+          <input type="text" value={repo} onChange={(e) => setRepo(e.target.value)} placeholder="owner/side-quest-data" autoCapitalize="none" autoCorrect="off" spellCheck={false} />
+        </label>
+        <label className="field">
+          <span className="mono-label">ACCESS TOKEN</span>
+          <input type="password" value={token} onChange={(e) => setToken(e.target.value)} placeholder="github_pat_…" autoComplete="off" spellCheck={false} />
+        </label>
+        <button type="submit" className="btn-outline" disabled={busy}>
+          {busy ? 'CHECKING…' : 'CONNECT'}
+        </button>
+        {error && (
+          <p className="warn-box" role="alert">
+            {error}
+          </p>
+        )}
+        <p className="muted small">The token is saved on this device only. It is never part of the app, the website or your synced data.</p>
+      </form>
+    );
+  }
+
+  const status =
+    cloud.status === 'syncing' ? 'SYNCING…' : cloud.status === 'error' ? 'SYNC FAILED' : cloud.lastAt === null ? 'CONNECTED' : `SYNCED ${shortAgo(cloud.lastAt, now)}`;
+  return (
+    <div className="stack-md">
+      <div className="flat-card setting-row">
+        <span>{cloud.repo}</span>
+        <span className={cloud.status === 'error' ? 'mono-label warn' : 'mono-label'}>{status}</span>
+      </div>
+      {cloud.error && (
+        <p className="warn-box" role="alert">
+          {cloud.error}
+        </p>
+      )}
+      <div className="btn-row">
+        <button type="button" className="btn-outline grow" onClick={syncCloud} disabled={cloud.status === 'syncing'}>
+          SYNC NOW
+        </button>
+      </div>
+      <p className="muted small">Syncs on its own when the app opens, when you come back to it, and a moment after each change.</p>
+      <ConfirmButton label="DISCONNECT" confirmLabel="TAP AGAIN TO DISCONNECT" onConfirm={disconnectCloud} />
+    </div>
+  );
+}
+
 export function Sync() {
   const { state, events, device, lastSyncAt, now } = useStore();
   const conflicts = state.conflicts;
@@ -118,7 +204,7 @@ export function Sync() {
       <div className="stat-grid">
         <div className="flat-card">
           <p className="stat-num stat-sm">{lastSyncAt === null ? 'NEVER' : shortAgo(lastSyncAt, now)}</p>
-          <p className="stat-label">LAST IMPORT</p>
+          <p className="stat-label">LAST MERGE</p>
         </div>
         <div className="flat-card">
           <p className="stat-num stat-sm">{events.length}</p>
@@ -126,7 +212,10 @@ export function Sync() {
         </div>
       </div>
 
-      <SectionLabel>SYNC NOW</SectionLabel>
+      <SectionLabel>CLOUD SYNC · GITHUB</SectionLabel>
+      <CloudSync />
+
+      <SectionLabel>MANUAL SYNC · FILE</SectionLabel>
       <ol className="steps">
         <li>Export a sync file here and send it to the other device (AirDrop, iCloud, USB).</li>
         <li>Import it there. That device now has everything from this one.</li>

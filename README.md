@@ -30,7 +30,9 @@ Data is tied to the address the app was installed from. `localhost:4173` and the
 
 ## Sync and backup
 
-Config → *Sync with another device*.
+**Cloud sync (GitHub).** Config → *Sync with another device* → *Cloud sync*. Create a private repo for the data and a fine-grained token limited to that repo with *Contents: Read and write*, then paste both on each device. The app keeps one file, `skill-tracker-events.json`, in that repo: it pulls and merges when the app opens or comes back to the foreground, and pushes a couple of seconds after each change. Public repos are refused. The token is stored in that device's browser only (`src/store/github.ts`).
+
+**Manual sync (file).** Config → *Sync with another device*.
 
 1. Export a sync file on device A and send it to device B (AirDrop, iCloud, USB).
 2. Import it on B. B now has everything from A.

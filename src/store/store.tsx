@@ -3,6 +3,16 @@ import { buildSyncFile, parseSyncFile, type SyncFile } from '../core/log';
 import { replay } from '../core/reducer';
 import type { AppEvent, AppState, EventDraft } from '../core/types';
 import { appendDrafts, loadAll, mergeEvents, openDb, type Db } from './db';
+import { checkRepo, loadGithub, parseRepo, saveGithub, syncWithGithub, type GithubConfig } from './github';
+
+export interface Cloud {
+  /** "owner/repo" of the connected data repo, or null when cloud sync is off. */
+  repo: string | null;
+  status: 'off' | 'idle' | 'syncing' | 'error';
+  error: string | null;
+  /** Last successful round trip with the repo, this session. */
+  lastAt: number | null;
+}
 
 export interface Store {
   state: AppState;
@@ -16,6 +26,11 @@ export interface Store {
   importFile: (text: string) => Promise<{ added: number; conflicts: number }>;
   /** Snapshot of the whole log, ready to save as a file. */
   exportFile: () => Promise<SyncFile>;
+  cloud: Cloud;
+  /** Check the repo and token, save them on this device, then sync. Throws an Error with a user-facing message. */
+  connectCloud: (repo: string, token: string) => Promise<void>;
+  disconnectCloud: () => void;
+  syncCloud: () => void;
 }
 
 const StoreContext = createContext<Store | null>(null);
@@ -27,6 +42,10 @@ export function useStore(): Store {
 }
 
 const CHANNEL = 'skill-tracker';
+/** Wait this long after the last change before pushing, so a burst of edits is one sync. */
+const PUSH_DELAY = 2000;
+
+const repoName = (c: GithubConfig): string => `${c.owner}/${c.repo}`;
 
 interface Loaded {
   events: AppEvent[];
@@ -40,6 +59,51 @@ export function StoreProvider({ children, fallback }: { children: ReactNode; fal
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
+  const configRef = useRef<GithubConfig | null>(loadGithub());
+  const [cloud, setCloud] = useState<Cloud>(() => {
+    const c = configRef.current;
+    return { repo: c ? repoName(c) : null, status: c ? 'idle' : 'off', error: null, lastAt: null };
+  });
+  const syncingRef = useRef(false);
+  const againRef = useRef(false);
+  const pushTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // One round at a time; a request during a round runs one more round after it.
+  const syncCloud = useCallback((): void => {
+    const config = configRef.current;
+    const db = dbRef.current;
+    if (!config || !db) return;
+    if (syncingRef.current) {
+      againRef.current = true;
+      return;
+    }
+    syncingRef.current = true;
+    setCloud((c) => ({ ...c, status: 'syncing', error: null }));
+    void (async () => {
+      try {
+        const { device } = await loadAll(db);
+        await syncWithGithub(config, {
+          device,
+          merge: async (incoming) => (await mergeEvents(db, incoming, Date.now())).length,
+          load: async () => (await loadAll(db)).events,
+          now: Date.now,
+        });
+        if (dbRef.current !== db) return;
+        setLoaded(await loadAll(db));
+        setNow(Date.now());
+        channelRef.current?.postMessage('changed');
+        if (configRef.current === config) setCloud((c) => ({ ...c, status: 'idle', error: null, lastAt: Date.now() }));
+      } catch (e) {
+        if (configRef.current === config) setCloud((c) => ({ ...c, status: 'error', error: e instanceof Error ? e.message : String(e) }));
+      } finally {
+        syncingRef.current = false;
+        if (againRef.current) {
+          againRef.current = false;
+          syncCloud();
+        }
+      }
+    })();
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -57,6 +121,7 @@ export function StoreProvider({ children, fallback }: { children: ReactNode; fal
         }
         dbRef.current = db;
         await reload();
+        syncCloud();
         // Ask the browser not to evict our data under storage pressure.
         void navigator.storage?.persist?.().catch(() => undefined);
       } catch (e) {
@@ -71,15 +136,21 @@ export function StoreProvider({ children, fallback }: { children: ReactNode; fal
       channelRef.current = ch;
     }
     const tick = setInterval(() => setNow(Date.now()), 60_000);
+    // Coming back to the app (or back online) is when the other device's changes are most likely waiting.
     const onVisible = (): void => {
-      if (document.visibilityState === 'visible') setNow(Date.now());
+      if (document.visibilityState !== 'visible') return;
+      setNow(Date.now());
+      syncCloud();
     };
     document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('online', syncCloud);
 
     return () => {
       cancelled = true;
       clearInterval(tick);
+      if (pushTimer.current) clearTimeout(pushTimer.current);
       document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('online', syncCloud);
       channelRef.current?.close();
       channelRef.current = null;
       dbRef.current?.close();
@@ -94,6 +165,32 @@ export function StoreProvider({ children, fallback }: { children: ReactNode; fal
     setLoaded(await loadAll(db));
     setNow(Date.now());
     channelRef.current?.postMessage('changed');
+    if (configRef.current) {
+      if (pushTimer.current) clearTimeout(pushTimer.current);
+      pushTimer.current = setTimeout(syncCloud, PUSH_DELAY);
+    }
+  }, [syncCloud]);
+
+  const connectCloud = useCallback(
+    async (repo: string, token: string) => {
+      const parsed = parseRepo(repo);
+      if (!parsed) throw new Error('Enter the repo as owner/name, for example ac0hik/side-quest-data.');
+      if (!token.trim()) throw new Error('Paste the access token.');
+      const config = { ...parsed, token: token.trim() };
+      await checkRepo(config);
+      saveGithub(config);
+      configRef.current = config;
+      setCloud({ repo: repoName(config), status: 'idle', error: null, lastAt: null });
+      syncCloud();
+    },
+    [syncCloud],
+  );
+
+  const disconnectCloud = useCallback(() => {
+    saveGithub(null);
+    configRef.current = null;
+    if (pushTimer.current) clearTimeout(pushTimer.current);
+    setCloud({ repo: null, status: 'off', error: null, lastAt: null });
   }, []);
 
   const events = loaded?.events;
@@ -130,6 +227,10 @@ export function StoreProvider({ children, fallback }: { children: ReactNode; fal
     dispatch,
     importFile,
     exportFile,
+    cloud,
+    connectCloud,
+    disconnectCloud,
+    syncCloud,
   };
   return <StoreContext.Provider value={value}>{children}</StoreContext.Provider>;
 }
