@@ -75,6 +75,11 @@ export function Settings({ theme, onTheme }: { theme: ThemeKey; onTheme: (t: The
       <p className="muted small">
         Everything is stored on this device only. Export a JSON backup now and then. Importing never overwrites: it only adds what this device is missing.
       </p>
+
+      <SectionLabel>ABOUT</SectionLabel>
+      <p className="muted small">
+        Made by ac0hik, for ac0hik. © {new Date().getFullYear()} ac0hik. All rights reserved.
+      </p>
     </div>
   );
 }

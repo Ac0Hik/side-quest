@@ -87,3 +87,7 @@ All colors come from the tokens in `src/themes.ts`. To add a theme, add an entry
 ## Icons
 
 `npm run icons` redraws the PNGs in `public/icons/` (script in `scripts/gen-icons.mjs`, no dependencies).
+
+## Copyright
+
+Made by ac0hik, for ac0hik. © 2026 ac0hik. All rights reserved; see [`LICENSE`](LICENSE). The code is public only so GitHub Pages can host it.
