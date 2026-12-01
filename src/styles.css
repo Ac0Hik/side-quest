@@ -145,6 +145,17 @@ textarea:focus-visible {
 
 /* ---------- Bottom nav (phone) ---------- */
 
+.app-footer {
+  margin-top: 48px;
+  padding-top: 16px;
+  border-top: 1px solid var(--edge);
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 1px;
+  text-align: center;
+}
+
 .nav {
   flex: none;
   display: grid;
@@ -1399,6 +1410,11 @@ a.row-card.row-main {
     font-weight: 700;
     letter-spacing: 2px;
     color: var(--muted);
+    text-decoration: none;
+  }
+
+  .nav-brand:hover {
+    color: var(--accent);
   }
 
   .nav-item {

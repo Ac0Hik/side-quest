@@ -95,12 +95,15 @@ function Shell() {
   return (
     <div className="app">
       <main className="screen" ref={screen}>
-        <div className="screen-inner">{content}</div>
+        <div className="screen-inner">
+          {content}
+          <footer className="app-footer">MADE BY AC0HIK, FOR AC0HIK · © {new Date().getFullYear()}</footer>
+        </div>
       </main>
       <nav className="nav" aria-label="Main">
-        <span className="nav-brand" aria-hidden="true">
+        <a href={href({ name: 'home' })} className="nav-brand" aria-label="Home">
           SKILL.SYS
-        </span>
+        </a>
         {TABS.map((t) => (
           <a key={t.tab} href={href(t.to)} className={t.tab === tab ? 'nav-item on' : 'nav-item'} aria-current={t.tab === tab ? 'page' : undefined}>
             <span className="nav-bar" />
