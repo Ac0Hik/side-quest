@@ -1,0 +1,210 @@
+// Drives the real app (real reducer, real IndexedDB layer on fake-indexeddb)
+// through the flows the spec calls out.
+
+import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { App } from '../src/App';
+import { buildSyncFile } from '../src/core/log';
+import { Device, seedSpanish } from './helpers';
+
+async function wipe(): Promise<void> {
+  await new Promise<void>((resolve, reject) => {
+    const req = indexedDB.deleteDatabase('skill-tracker');
+    req.onsuccess = () => resolve();
+    req.onerror = () => reject(req.error);
+    req.onblocked = () => reject(new Error('delete blocked'));
+  });
+}
+
+beforeEach(async () => {
+  await wipe();
+  localStorage.clear();
+  window.location.hash = '#/';
+});
+
+async function start() {
+  const user = userEvent.setup();
+  render(<App />);
+  await screen.findByRole('heading', { name: 'Quest log' });
+  return user;
+}
+
+/** Create "Spanish" with one level and two quests through the editor. */
+async function createSpanish(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(screen.getByRole('link', { name: '+ NEW SKILL' }));
+  await user.type(await screen.findByLabelText('NAME'), 'Spanish');
+  await user.type(screen.getByLabelText('WHY I WANT IT'), 'Travel');
+  await user.click(screen.getByRole('button', { name: '+ ADD LEVEL' }));
+  await user.type(screen.getByLabelText('LEVEL 1'), 'Beginner');
+  await user.click(screen.getByRole('button', { name: '+ ADD QUEST TO LEVEL 1' }));
+  await user.type(screen.getByLabelText('QUEST 1'), 'Order food without English');
+  await user.click(screen.getByRole('button', { name: 'SELF-RATING' }));
+  await user.type(screen.getByLabelText(/CLEARED WHEN/), 'I can order a full meal.');
+  await user.click(screen.getByRole('button', { name: '+ ADD QUEST TO LEVEL 1' }));
+  await user.type(screen.getByLabelText('QUEST 2'), 'Introduce myself on video');
+  await user.click(screen.getByRole('button', { name: 'Save' }));
+  await screen.findByRole('heading', { name: 'Spanish' });
+}
+
+describe('app', () => {
+  it('starts empty and points at creating a skill', async () => {
+    await start();
+    expect(screen.getByText(/No active quests/)).toBeTruthy();
+    expect(screen.getByText(/NOT SYNCED YET/)).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'QUESTS' }).getAttribute('aria-current')).toBe('page');
+  });
+
+  it('create a skill, log a low rating, then clear both quests: quest cleared, then mastered', async () => {
+    const user = await start();
+    await createSpanish(user);
+    expect(screen.getByText('Level 1 of 1 · 0 of 2 quests cleared')).toBeTruthy();
+    expect(screen.getByText('SELF-RATING · Clears at 7/10')).toBeTruthy();
+
+    // Home → skill → LOG is the 2-tap path; we are already on the skill.
+    await user.click(screen.getByRole('link', { name: /^Log progress/ }));
+    expect(await screen.findByText('I can order a full meal.')).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText('Pick a rating first')).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'Rate 5 out of 10' }));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText('Logged 5/10 · 2 to go')).toBeTruthy();
+    expect(await screen.findByText('SELF-RATING · Last 5/10 · clears at 7/10')).toBeTruthy();
+
+    await user.click(screen.getByRole('link', { name: /^Log progress/ }));
+    await user.click(await screen.findByRole('button', { name: 'Rate 8 out of 10' }));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText('Quest cleared')).toBeTruthy();
+    expect(await screen.findByText('Level 1 of 1 · 1 of 2 quests cleared')).toBeTruthy();
+    expect(screen.getByText('SELF-RATING · Rated 8/10')).toBeTruthy();
+
+    // Second quest is output: needs a link or note.
+    await user.click(screen.getByRole('link', { name: /^Log progress/ }));
+    await user.click(await screen.findByRole('button', { name: 'Save' }));
+    expect(await screen.findByText('Add a link or note as proof')).toBeTruthy();
+    await user.type(screen.getByLabelText('PROOF LINK'), 'example.com/video');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText('Skill mastered')).toBeTruthy();
+    expect(await screen.findByText('Every level cleared')).toBeTruthy();
+
+    // Proof link was tidied into a real https link.
+    await user.click(screen.getByRole('button', { name: /Introduce myself on video/ }));
+    const link = screen.getByRole('link', { name: 'https://example.com/video' });
+    expect(link.getAttribute('rel')).toBe('noopener noreferrer');
+
+    // Home card shows MAX and the review counted the work.
+    await user.click(screen.getByRole('link', { name: 'QUESTS' }));
+    expect(await screen.findByText('ALL LEVELS CLEARED')).toBeTruthy();
+    expect(screen.getByLabelText('All levels cleared')).toBeTruthy();
+    await user.click(screen.getByRole('link', { name: 'REVIEW' }));
+    await screen.findByRole('heading', { name: 'Weekly review' });
+    expect(within(screen.getByText('PROGRESS LOGS').parentElement!).getByText('3')).toBeTruthy();
+    expect(within(screen.getByText('QUESTS CLEARED').parentElement!).getByText('2')).toBeTruthy();
+  });
+
+  it('data survives a reload', async () => {
+    const user = await start();
+    await createSpanish(user);
+    document.body.innerHTML = '';
+    window.location.hash = '#/';
+    render(<App />);
+    expect(await screen.findByText('Spanish')).toBeTruthy();
+    expect(screen.getByText('0/2 CLEARED · 2 QUESTS TO MASTERY')).toBeTruthy();
+  });
+
+  it('wishlist respects the active cap as a soft limit', async () => {
+    const user = await start();
+    await user.click(screen.getByRole('link', { name: 'CONFIG' }));
+    await user.click(await screen.findByRole('button', { name: 'Decrease active skill slots' }));
+    await user.click(screen.getByRole('button', { name: 'Decrease active skill slots' }));
+    await waitFor(() => expect(within(screen.getByRole('group', { name: 'active skill slots' })).getByText('1')).toBeTruthy());
+
+    for (const [name, to] of [
+      ['Guitar', 'QUESTS'],
+      ['Chess', 'WISHLIST'],
+      ['Drawing', 'WISHLIST'],
+    ]) {
+      await user.click(screen.getByRole('link', { name: to }));
+      await user.click(await screen.findByRole('link', { name: to === 'QUESTS' ? '+ NEW SKILL' : '+ ADD TO WISHLIST' }));
+      await user.type(await screen.findByLabelText('NAME'), name);
+      await user.click(screen.getByRole('button', { name: 'Save' }));
+      await screen.findByText(to === 'QUESTS' ? `${name} added` : `${name} parked`);
+    }
+
+    // Cap is 1 and Guitar is active: activating Chess asks to pause first.
+    await screen.findByRole('heading', { name: 'Wishlist' });
+    await user.click(screen.getByRole('button', { name: 'ACTIVATE Chess' }));
+    expect(await screen.findByText(/Your 1 slot is full/)).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'PAUSE' }));
+    expect(await screen.findByText('Chess activated')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'RESUME Guitar' })).toBeTruthy();
+
+    // Override: go over the cap on purpose.
+    await user.click(screen.getByRole('button', { name: 'ACTIVATE Drawing' }));
+    await user.click(await screen.findByRole('button', { name: 'ACTIVATE ANYWAY' }));
+    expect(await screen.findByText('Drawing activated')).toBeTruthy();
+
+    await user.click(screen.getByRole('link', { name: 'QUESTS' }));
+    expect(await screen.findByText('Chess')).toBeTruthy();
+    expect(screen.getByText('Drawing')).toBeTruthy();
+    expect(screen.queryByText('Guitar')).toBeNull();
+    expect(screen.getByLabelText('2 of 1 active skill slots used')).toBeTruthy();
+  });
+
+  it('switches theme through tokens and remembers it', async () => {
+    const user = await start();
+    expect(document.documentElement.style.getPropertyValue('--accent')).toBe('#C6F432');
+    await user.click(screen.getByRole('link', { name: 'CONFIG' }));
+    await user.click(await screen.findByRole('button', { name: /Neon grid/ }));
+    expect(await screen.findByText('Neon grid on')).toBeTruthy();
+    expect(document.documentElement.style.getPropertyValue('--accent')).toBe('#3DE0FF');
+    expect(document.documentElement.style.getPropertyValue('--label')).toBe('#FF4FA3');
+    expect(localStorage.getItem('skill-tracker.theme')).toBe('neon');
+    expect(screen.getByRole('button', { name: /Neon grid/ }).getAttribute('aria-pressed')).toBe('true');
+  });
+
+  it('imports a sync file from another device and resolves the conflict it brings', async () => {
+    const user = await start();
+    await user.click(screen.getByRole('link', { name: 'CONFIG' }));
+    await user.click(await screen.findByRole('link', { name: /Sync with another device/ }));
+    await screen.findByRole('heading', { name: 'Sync' });
+
+    // Another device ("pc") made Spanish, then pc and "tablet" renamed it differently.
+    const pc = new Device('pc');
+    const tablet = new Device('tablet');
+    const ids = seedSpanish(pc);
+    tablet.pull(pc);
+    pc.do({ type: 'skill.set', p: { skillId: ids.skill, field: 'name', value: 'Castellano' } });
+    tablet.do({ type: 'skill.set', p: { skillId: ids.skill, field: 'name', value: 'Español' } });
+    pc.pull(tablet);
+    const file = new File([JSON.stringify(buildSyncFile(pc.events, 'pc', Date.now()))], 'sync.json', { type: 'application/json' });
+
+    await user.upload(screen.getByLabelText('IMPORT SYNC FILE', { selector: 'input' }), file);
+    expect(await screen.findByText('1 conflict to resolve')).toBeTruthy();
+    expect(screen.getByText('NAME CHANGED ON BOTH DEVICES')).toBeTruthy();
+    // Both versions side by side (the card title shows whichever is current for now).
+    const values = [...document.querySelectorAll('.conflict-value')].map((el) => el.textContent);
+    expect(values.sort()).toEqual(['Castellano', 'Español']);
+
+    const option = screen.getByText('Español', { selector: '.conflict-value' }).closest('.conflict-option') as HTMLElement;
+    await user.click(within(option).getByRole('button', { name: 'KEEP THIS' }));
+    expect(await screen.findByText('Conflict resolved')).toBeTruthy();
+    expect(await screen.findByText(/No conflicts\./)).toBeTruthy();
+
+    // Same file again: nothing new.
+    await user.upload(screen.getByLabelText('IMPORT SYNC FILE', { selector: 'input' }), file);
+    expect(await screen.findByText('Already up to date')).toBeTruthy();
+
+    await user.click(screen.getByRole('link', { name: 'QUESTS' }));
+    expect(await screen.findByText('Español')).toBeTruthy();
+  });
+
+  it('refuses a file that is not an export and says why', async () => {
+    const user = await start();
+    window.location.hash = '#/sync';
+    await screen.findByRole('heading', { name: 'Sync' });
+    const junk = new File(['{"hello":1}'], 'junk.json', { type: 'application/json' });
+    await user.upload(screen.getByLabelText('IMPORT SYNC FILE', { selector: 'input' }), junk);
+    expect((await screen.findByRole('alert')).textContent).toMatch(/not a Skill Tracker export/);
+  });
+});

@@ -1,0 +1,356 @@
+import { useState } from 'react';
+import { duration, plural, relativeDay, safeUrl, shortDate } from '../core/format';
+import { allEvidence, progress, totalMinutes } from '../core/selectors';
+import type { Evidence, EventDraft, Milestone, Skill, SkillState } from '../core/types';
+import { newId } from '../store/db';
+import { useStore } from '../store/store';
+import { useActivation } from '../ui/activation';
+import { BackLink, ConfirmButton, Empty, Link, SectionLabel } from '../ui/bits';
+import { useToast } from '../ui/toast';
+
+const STATE_LABEL: Record<SkillState, string> = {
+  wishlist: 'ON THE WISHLIST',
+  active: 'ACTIVE',
+  paused: 'PAUSED',
+  mastered: 'MASTERED',
+  dropped: 'DROPPED',
+};
+
+/** Mono line under a quest title, e.g. "SELF-RATING · Last 6/10 · clears at 7/10". */
+export function milestoneMeta(m: Milestone): string {
+  const kind = m.evidenceType === 'rating' ? 'SELF-RATING' : 'OUTPUT';
+  const last = m.evidence[m.evidence.length - 1];
+  let note: string;
+  if (m.done) {
+    const clearedBy = [...m.evidence].reverse().find((e) => e.cleared) ?? last;
+    note = clearedBy.type === 'rating' ? `Rated ${clearedBy.rating}/10` : clearedBy.link ? 'Proof linked' : 'Proof noted';
+  } else if (m.evidenceType === 'rating') {
+    note = last?.type === 'rating' ? `Last ${last.rating}/10 · clears at ${m.target}/10` : `Clears at ${m.target}/10`;
+  } else {
+    note = m.criterion || 'Attach proof';
+  }
+  return `${kind} · ${note}`;
+}
+
+function EvidenceLine({ e }: { e: Evidence }) {
+  const url = e.link ? safeUrl(e.link) : null;
+  return (
+    <li className="ev-line">
+      <span className="ev-date">{shortDate(e.ts)}</span>
+      <span className="ev-body">
+        {e.type === 'rating' ? (
+          <span>
+            Rated {e.rating}/10 <span className="muted">· target {e.target}/10</span>
+          </span>
+        ) : (
+          <>
+            {e.link &&
+              (url ? (
+                <a href={url} target="_blank" rel="noopener noreferrer" className="ev-link">
+                  {e.link}
+                </a>
+              ) : (
+                <span className="ev-text">{e.link}</span>
+              ))}
+            {e.note && <span className="ev-text">{e.note}</span>}
+          </>
+        )}
+      </span>
+    </li>
+  );
+}
+
+/** Rating trend: one point per self-rating, with the target as a dashed line. */
+function RatingTrend({ m }: { m: Milestone }) {
+  const ratings = m.evidence.filter((e) => e.type === 'rating');
+  if (ratings.length < 2) return null;
+  const W = 240;
+  const H = 48;
+  const x = (i: number): number => 4 + (i * (W - 8)) / (ratings.length - 1);
+  const y = (r: number): number => H - 4 - ((r - 1) * (H - 8)) / 9;
+  return (
+    <svg className="trend" viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`Rating trend: ${ratings.map((e) => e.rating).join(', ')} out of 10`}>
+      <line className="trend-target" x1="0" x2={W} y1={y(m.target)} y2={y(m.target)} />
+      <polyline className="trend-line" points={ratings.map((e, i) => `${x(i)},${y(e.rating!)}`).join(' ')} />
+      {ratings.map((e, i) => (
+        <circle key={e.id} className="trend-dot" cx={x(i)} cy={y(e.rating!)} r="3" />
+      ))}
+    </svg>
+  );
+}
+
+function QuestRow({ m, isNext, canLog, locked }: { m: Milestone; isNext: boolean; canLog: boolean; locked: boolean }) {
+  const { dispatch } = useStore();
+  const flash = useToast();
+  const [open, setOpen] = useState(false);
+  const dot = m.done ? 'dot done' : isNext ? 'dot next' : 'dot';
+
+  return (
+    <div className="quest">
+      <div className="quest-row">
+        <button type="button" className="quest-main" aria-expanded={open} onClick={() => setOpen(!open)}>
+          <span className={dot} aria-hidden="true" />
+          <span className="quest-text">
+            <span className={m.done || isNext ? 'quest-title' : 'quest-title dim'}>{m.title}</span>
+            <span className="quest-meta">{milestoneMeta(m)}</span>
+          </span>
+        </button>
+        {isNext && canLog && (
+          <Link to={{ name: 'log', id: m.id }} className="btn-log" label={`Log progress: ${m.title}`}>
+            LOG
+          </Link>
+        )}
+      </div>
+      {open && (
+        <div className="quest-detail">
+          {m.criterion && (
+            <p className="quest-crit">
+              <span className="mono-label">CLEARED WHEN</span> {m.criterion}
+            </p>
+          )}
+          <RatingTrend m={m} />
+          {m.evidence.length > 0 ? (
+            <ul className="ev-list">
+              {m.evidence.map((e) => (
+                <EvidenceLine key={e.id} e={e} />
+              ))}
+            </ul>
+          ) : (
+            <p className="muted small">{locked ? 'Locked until the levels before it are cleared.' : 'Nothing logged yet.'}</p>
+          )}
+          <div className="btn-row">
+            {!m.done && canLog && !isNext && (
+              <Link to={{ name: 'log', id: m.id }} className="btn-ghost">
+                LOG THIS QUEST
+              </Link>
+            )}
+            {m.done && (
+              <ConfirmButton
+                label="REOPEN"
+                confirmLabel="TAP AGAIN TO REOPEN"
+                className="btn-ghost"
+                onConfirm={() => void dispatch([{ type: 'milestone.reopen', p: { milestoneId: m.id } }]).then(() => flash('Quest reopened'))}
+              />
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Sessions({ skill }: { skill: Skill }) {
+  const { dispatch, now } = useStore();
+  const flash = useToast();
+  const [minutes, setMinutes] = useState('');
+  const [note, setNote] = useState('');
+  const recent = [...skill.sessions].reverse().slice(0, 5);
+
+  const save = (): void => {
+    const n = Number(minutes);
+    if (!Number.isFinite(n) || n <= 0 || n > 24 * 60) {
+      flash('Enter minutes practiced');
+      return;
+    }
+    const draft: EventDraft = { type: 'session.log', p: { sessionId: newId(), skillId: skill.id, minutes: Math.round(n), note: note.trim() } };
+    void dispatch([draft]).then(() => {
+      setMinutes('');
+      setNote('');
+      flash('Session logged');
+    });
+  };
+
+  return (
+    <section className="stack-sm">
+      <SectionLabel>PRACTICE TIME · {duration(totalMinutes(skill))} · CONTEXT, NOT PROGRESS</SectionLabel>
+      <div className="session-form">
+        <label className="field session-min">
+          <span className="mono-label">MINUTES</span>
+          <input type="number" inputMode="numeric" min="1" max="1440" value={minutes} onChange={(e) => setMinutes(e.target.value)} placeholder="30" />
+        </label>
+        <label className="field session-note">
+          <span className="mono-label">NOTE (OPTIONAL)</span>
+          <input type="text" value={note} onChange={(e) => setNote(e.target.value)} placeholder="What did you practice?" maxLength={200} />
+        </label>
+        <button type="button" className="btn-ghost session-save" onClick={save}>
+          LOG SESSION
+        </button>
+      </div>
+      {recent.length > 0 && (
+        <ul className="ev-list">
+          {recent.map((s) => (
+            <li key={s.id} className="ev-line">
+              <span className="ev-date">{relativeDay(s.ts, now).toUpperCase()}</span>
+              <span className="ev-body">
+                <span>
+                  {duration(s.minutes)}
+                  {s.note && <span className="muted"> · {s.note}</span>}
+                </span>
+              </span>
+              <ConfirmButton
+                label="✕"
+                confirmLabel="DELETE?"
+                className="icon-btn"
+                onConfirm={() => void dispatch([{ type: 'session.delete', p: { sessionId: s.id } }])}
+              />
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+export function SkillDetail({ id }: { id: string }) {
+  const { state, dispatch } = useStore();
+  const flash = useToast();
+  const { activate, prompt } = useActivation();
+  const skill = state.skills.find((s) => s.id === id);
+
+  if (!skill) {
+    return (
+      <div className="stack">
+        <BackLink to={{ name: 'home' }}>QUEST LOG</BackLink>
+        <Empty>This skill no longer exists.</Empty>
+      </div>
+    );
+  }
+
+  const p = progress(skill);
+  const isActive = skill.state === 'active';
+  const parked = skill.state !== 'active';
+  const history = allEvidence(skill).reverse();
+
+  const setState = (value: SkillState, toast: string): void => {
+    void dispatch([{ type: 'skill.set', p: { skillId: skill.id, field: 'state', value } }]).then(() => flash(toast));
+  };
+
+  const summary = p.complete
+    ? 'Every level cleared'
+    : p.empty
+      ? 'No quests yet. Build the ladder to start.'
+      : `Level ${p.li + 1} of ${skill.levels.length} · ${p.done} of ${p.total} quests cleared`;
+
+  return (
+    <div className="stack narrow">
+      <BackLink to={parked ? { name: 'wishlist' } : { name: 'home' }}>{parked ? 'WISHLIST' : 'QUEST LOG'}</BackLink>
+
+      <header className="head">
+        {parked && <p className="kicker state-chip">{`// ${STATE_LABEL[skill.state]}`}</p>}
+        <h1 className="title title-lg">{skill.name}</h1>
+        <p className="head-sub">{summary}</p>
+        {parked && !p.empty && !p.complete && <p className="head-sub">Activate it to log progress.</p>}
+        {skill.why && <p className="why">{skill.why}</p>}
+        {skill.tags.length > 0 && (
+          <p className="tags">
+            {skill.tags.map((t) => (
+              <span key={t} className="tag">
+                {t}
+              </span>
+            ))}
+          </p>
+        )}
+      </header>
+
+      {prompt}
+
+      {p.complete && isActive && (
+        <button type="button" className="btn-primary" onClick={() => setState('mastered', 'Skill mastered')}>
+          Mark mastered
+        </button>
+      )}
+
+      {skill.levels.map((lv, i) => {
+        const reached = i < p.li;
+        const current = i === p.li && !p.empty;
+        const locked = i > p.li;
+        return (
+          <section key={lv.id} className={current ? 'cut cut-14 level current' : 'cut cut-14 level'}>
+            <div className="cut-inner cut-14 level-inner">
+              <div className="level-head">
+                <h2 className={locked ? 'level-name dim' : 'level-name'}>
+                  LV {i + 1} · {lv.name}
+                </h2>
+                {!p.empty && (
+                  <span className={reached ? 'level-status cleared' : current ? 'level-status current' : 'level-status locked'}>
+                    {reached ? 'CLEARED' : current ? 'CURRENT' : 'LOCKED'}
+                  </span>
+                )}
+              </div>
+              {lv.description && <p className="level-desc">{lv.description}</p>}
+              {lv.milestones.map((m) => (
+                <QuestRow key={m.id} m={m} isNext={m === p.next} canLog={current && isActive} locked={locked} />
+              ))}
+              {lv.milestones.length === 0 && <p className="muted small level-empty">No quests in this level yet.</p>}
+            </div>
+          </section>
+        );
+      })}
+
+      {skill.levels.length === 0 && <Empty>No levels yet. Edit the skill to build its ladder.</Empty>}
+
+      <Link to={{ name: 'edit', id: skill.id }} className="btn-outline btn-block">
+        EDIT SKILL &amp; LADDER
+      </Link>
+
+      <Sessions skill={skill} />
+
+      <section className="stack-sm">
+        <SectionLabel>HISTORY · {plural(history.length, 'ENTRY', 'ENTRIES')}</SectionLabel>
+        {history.length === 0 ? (
+          <p className="muted small">Ratings and proof you log show up here.</p>
+        ) : (
+          <ul className="ev-list">
+            {history.map(({ milestone, evidence }) => (
+              <li key={evidence.id} className="ev-line">
+                <span className="ev-date">{shortDate(evidence.ts)}</span>
+                <span className="ev-body">
+                  <span>{milestone.title}</span>
+                  <span className="muted">
+                    {evidence.type === 'rating'
+                      ? `Rated ${evidence.rating}/10${evidence.cleared ? ' · cleared' : ''}`
+                      : evidence.link
+                        ? 'Proof linked · cleared'
+                        : 'Proof noted · cleared'}
+                  </span>
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      <section className="stack-sm">
+        <SectionLabel>STATE · {STATE_LABEL[skill.state]}</SectionLabel>
+        <div className="btn-row">
+          {skill.state === 'active' && (
+            <>
+              <button type="button" className="btn-ghost" onClick={() => setState('paused', `${skill.name} paused`)}>
+                PAUSE
+              </button>
+              <button type="button" className="btn-ghost" onClick={() => setState('mastered', 'Skill mastered')}>
+                MASTERED
+              </button>
+            </>
+          )}
+          {skill.state !== 'active' && (
+            <button type="button" className="btn-outline" onClick={() => activate(skill)}>
+              {skill.state === 'paused' ? 'RESUME' : skill.state === 'wishlist' ? 'ACTIVATE' : 'REACTIVATE'}
+            </button>
+          )}
+          {(skill.state === 'dropped' || skill.state === 'mastered') && (
+            <button type="button" className="btn-ghost" onClick={() => setState('wishlist', `${skill.name} parked`)}>
+              TO WISHLIST
+            </button>
+          )}
+          {skill.state !== 'dropped' && skill.state !== 'mastered' && (
+            <button type="button" className="btn-ghost" onClick={() => setState('dropped', `${skill.name} dropped`)}>
+              DROP
+            </button>
+          )}
+        </div>
+      </section>
+    </div>
+  );
+}
+
