@@ -11,6 +11,7 @@ export interface MilestoneDraft {
   /** Stable key for React lists. */
   key: string;
   title: string;
+  description: string;
   evidenceType: EvidenceType;
   criterion: string;
   target: number;
@@ -64,6 +65,7 @@ export function draftFromSkill(skill: Skill): SkillDraft {
         id: m.id,
         key: m.id,
         title: m.title,
+        description: m.description,
         evidenceType: m.evidenceType,
         criterion: m.criterion,
         target: m.target,
@@ -145,18 +147,22 @@ export function diffSkill(
     const keptMs = new Set<string>();
     ld.milestones.forEach((md, mi) => {
       const title = md.title.trim();
+      const description = md.description.trim();
       const criterion = md.criterion.trim();
       const oldM = md.id ? oldMs.get(md.id) : undefined;
       if (!oldM) {
         out.push({
           type: 'milestone.create',
-          p: { milestoneId: newId(), levelId, title, evidenceType: md.evidenceType, criterion, target: md.target, order: mi, carry: md.carry },
+          p: { milestoneId: newId(), levelId, title, description, evidenceType: md.evidenceType, criterion, target: md.target, order: mi, carry: md.carry },
         });
         return;
       }
       const milestoneId = oldM.id;
       keptMs.add(milestoneId);
       if (title !== oldM.title) out.push({ type: 'milestone.set', p: { milestoneId, field: 'title', value: title } });
+      if (description !== oldM.description) {
+        out.push({ type: 'milestone.set', p: { milestoneId, field: 'description', value: description } });
+      }
       if (md.evidenceType !== oldM.evidenceType) {
         out.push({ type: 'milestone.set', p: { milestoneId, field: 'evidenceType', value: md.evidenceType } });
       }

@@ -36,7 +36,10 @@ function SkillCard({ skill }: { skill: Skill }) {
         <XpBar done={p.done} total={p.total} />
         <span className="quest-line">
           <span className="quest-tag">QUEST</span>
-          <span>{quest}</span>
+          <span className="quest-line-text">
+            <span>{quest}</span>
+            {p.next?.description && <span className="quest-desc">{p.next.description}</span>}
+          </span>
         </span>
         <span className="card-footer">{footer}</span>
       </div>

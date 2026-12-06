@@ -10,7 +10,7 @@ export const SKILL_STATES: readonly SkillState[] = ['wishlist', 'active', 'pause
 
 export type SkillField = 'name' | 'why' | 'tags' | 'state' | 'practice' | 'unit' | 'stall';
 export type LevelField = 'name' | 'description' | 'order';
-export type MilestoneField = 'title' | 'evidenceType' | 'criterion' | 'target' | 'order' | 'carry';
+export type MilestoneField = 'title' | 'description' | 'evidenceType' | 'criterion' | 'target' | 'order' | 'carry';
 export type SettingKey = 'activeCap' | 'stallDays';
 
 export interface Payloads {
@@ -45,6 +45,8 @@ export interface Payloads {
     order: number;
     /** Count quests only: start from the previous count quest's total. Older events leave it out. */
     carry?: boolean;
+    /** Optional flavor text; older events leave it out. */
+    description?: string;
   };
   'milestone.set': { milestoneId: string; field: MilestoneField; value: unknown };
   'milestone.delete': { milestoneId: string };
@@ -132,6 +134,8 @@ export interface Milestone {
   id: string;
   levelId: string;
   title: string;
+  /** Optional flavor text, separate from the rule in `criterion`. */
+  description: string;
   evidenceType: EvidenceType;
   criterion: string;
   target: number;
@@ -232,6 +236,7 @@ export type Conflict = FieldConflict | DeleteConflict;
 /** A quest as a template stores it: no progress, no ids. */
 export interface TemplateQuest {
   title: string;
+  description: string;
   evidenceType: EvidenceType;
   criterion: string;
   target: number;

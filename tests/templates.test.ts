@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { diffSkill } from '../src/core/actions';
+import { diffSkill, draftFromSkill } from '../src/core/actions';
 import { bodyFromSkill, counterProblem, gentleTargets, RANK_SETS, rankLadder, roman, templateLadder } from '../src/core/templates';
 import type { TemplateBody } from '../src/core/types';
 import { Device, nextId, sync } from './helpers';
@@ -84,7 +84,7 @@ describe('my templates', () => {
   const body: TemplateBody = {
     practice: 'count',
     unit: 'moves',
-    levels: [{ name: 'Novice', description: 'Basics', quests: [{ title: 'Front lever', evidenceType: 'output', criterion: '5s hold', target: 7, carry: false }] }],
+    levels: [{ name: 'Novice', description: 'Basics', quests: [{ title: 'Front lever', description: 'Hold it level', evidenceType: 'output', criterion: '5s hold', target: 7, carry: false }] }],
   };
 
   it('are created, renamed, rewritten and deleted through events, and sync', () => {
@@ -121,7 +121,7 @@ describe('my templates', () => {
     const src = d.state.skills[0];
     d.do({ type: 'milestone.count', p: { milestoneId: src.levels[0].milestones[0].id, amount: 5, note: '' } });
     const tpl = bodyFromSkill(d.state.skills[0]);
-    expect(tpl.levels[0].quests[0]).toEqual({ title: 'Novice I', evidenceType: 'count', criterion: '', target: 1, carry: false });
+    expect(tpl.levels[0].quests[0]).toEqual({ title: 'Novice I', description: '', evidenceType: 'count', criterion: '', target: 1, carry: false });
     expect(tpl).toMatchObject({ practice: 'count', unit: 'books' });
 
     d.do({ type: 'template.create', p: { templateId: 't', name: 'Books ladder', body: tpl } });
@@ -131,5 +131,37 @@ describe('my templates', () => {
     expect(copy.levels.flatMap((l) => l.milestones.map((m) => [m.title, m.target, m.carry, m.logged]))).toEqual(
       tpl.levels.flatMap((l) => l.quests.map((q) => [q.title, q.target, q.carry, 0])),
     );
+  });
+});
+
+describe('quest descriptions', () => {
+  it('default to empty for older events, and save through the editor diff', () => {
+    const d = new Device('pc');
+    d.do(...newSkill(rankLadder(guild, { goal: 12, steps: 6 }, nextId)).drafts);
+    const skill = d.state.skills[0];
+    expect(skill.levels[0].milestones[0].description).toBe('');
+
+    const draft = draftFromSkill(skill);
+    draft.levels[0].milestones[0].description = '  Your first steps into the dark.  ';
+    const { drafts } = diffSkill(skill, draft, nextId);
+    expect(drafts).toEqual([
+      { type: 'milestone.set', p: { milestoneId: skill.levels[0].milestones[0].id, field: 'description', value: 'Your first steps into the dark.' } },
+    ]);
+    d.do(...drafts);
+    expect(d.state.skills[0].levels[0].milestones[0].description).toBe('Your first steps into the dark.');
+  });
+
+  it('travel with templates, both ways', () => {
+    const d = new Device('pc');
+    d.do(...newSkill(rankLadder(guild, null, nextId)).drafts);
+    const levelId = d.state.skills[0].levels[0].id;
+    d.do({ type: 'milestone.create', p: { milestoneId: 'm', levelId, title: 'Front lever', description: 'Hold it level', evidenceType: 'output', criterion: '', target: 7, order: 0 } });
+    const body = bodyFromSkill(d.state.skills[0]);
+    expect(body.levels[0].quests[0].description).toBe('Hold it level');
+    expect(templateLadder(body, nextId)[0].milestones[0].description).toBe('Hold it level');
+    // A template written before descriptions existed still loads.
+    const old = { practice: 'time', unit: '', levels: [{ name: 'A', description: '', quests: [{ title: 'Q', evidenceType: 'output', criterion: '', target: 7 }] }] };
+    d.do({ type: 'template.create', p: { templateId: 'old', name: 'Old', body: old as never } });
+    expect(d.state.templates[0].levels[0].quests[0].description).toBe('');
   });
 });

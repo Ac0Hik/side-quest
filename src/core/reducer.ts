@@ -129,6 +129,7 @@ interface RMilestone {
   id: string;
   levelId: string;
   title: Register<string>;
+  description: Register<string>;
   evidenceType: Register<EvidenceType>;
   criterion: Register<string>;
   target: Register<number>;
@@ -184,7 +185,7 @@ export function parseTemplateBody(v: unknown): TemplateBody | null {
     for (const rq of l.quests as unknown[]) {
       const q = rq as Record<string, unknown> | null;
       if (!q || !isName(q.title) || !isEvidenceType(q.evidenceType) || !isStr(q.criterion) || !isTarget(q.target)) return null;
-      quests.push({ title: q.title.trim(), evidenceType: q.evidenceType, criterion: q.criterion, target: q.target, carry: q.carry === true });
+      quests.push({ title: q.title.trim(), description: isStr(q.description) ? q.description : '', evidenceType: q.evidenceType, criterion: q.criterion, target: q.target, carry: q.carry === true });
     }
     levels.push({ name: l.name.trim(), description: l.description, quests });
   }
@@ -437,6 +438,7 @@ export function replay(events: readonly AppEvent[]): AppState {
           id: p.milestoneId,
           levelId: p.levelId,
           title: reg(ev, p.title.trim()),
+          description: reg(ev, isStr(p.description) ? p.description : ''),
           evidenceType: reg(ev, p.evidenceType),
           criterion: reg(ev, p.criterion),
           target: reg(ev, p.target),
@@ -463,13 +465,14 @@ export function replay(events: readonly AppEvent[]): AppState {
         const m = isId(p.milestoneId) ? milestones.get(p.milestoneId) : undefined;
         if (!m) break;
         if (p.field === 'title' && isName(p.value)) m.title.set(ev, p.value.trim());
+        else if (p.field === 'description' && isStr(p.value)) m.description.set(ev, p.value);
         else if (p.field === 'evidenceType' && isEvidenceType(p.value)) m.evidenceType.set(ev, p.value);
         else if (p.field === 'criterion' && isStr(p.value)) m.criterion.set(ev, p.value);
         else if (p.field === 'target' && isTarget(p.value)) m.target.set(ev, p.value);
         else if (p.field === 'order' && isNum(p.value)) m.order.set(ev, p.value);
         else if (p.field === 'carry' && typeof p.value === 'boolean') m.carry.set(ev, p.value);
         else break;
-        if (p.field !== 'title' && p.field !== 'criterion') settle(skillOf(m), ev, false, null);
+        if (p.field !== 'title' && p.field !== 'description' && p.field !== 'criterion') settle(skillOf(m), ev, false, null);
         break;
       }
       case 'milestone.delete': {
@@ -696,6 +699,7 @@ export function replay(events: readonly AppEvent[]): AppState {
       id: m.id,
       levelId: m.levelId,
       title: m.title.value,
+      description: m.description.value,
       evidenceType: m.evidenceType.value,
       criterion: m.criterion.value,
       target: m.target.value,
@@ -799,6 +803,7 @@ export function replay(events: readonly AppEvent[]): AppState {
   for (const m of milestones.values()) {
     if (!milestoneVisible(m)) continue;
     fieldConflict('milestone', m.id, 'title', milestoneLabel(m), m.title);
+    fieldConflict('milestone', m.id, 'description', milestoneLabel(m), m.description);
     fieldConflict('milestone', m.id, 'evidenceType', milestoneLabel(m), m.evidenceType);
     fieldConflict('milestone', m.id, 'criterion', milestoneLabel(m), m.criterion);
     fieldConflict('milestone', m.id, 'target', milestoneLabel(m), m.target);

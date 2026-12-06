@@ -123,6 +123,7 @@ export function LogProgress({ id }: { id: string }) {
       <header>
         <p className="kicker kicker-label">{'// LOG PROGRESS'}</p>
         <h1 className="log-title">{m.title}</h1>
+        {m.description && <p className="quest-desc-full">{m.description}</p>}
       </header>
 
       {m.criterion && (

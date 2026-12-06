@@ -110,6 +110,7 @@ function QuestRow({ m, isNext, canLog, locked }: { m: Milestone; isNext: boolean
           <span className={dot} aria-hidden="true" />
           <span className="quest-text">
             <span className={m.done || isNext ? 'quest-title' : 'quest-title dim'}>{m.title}</span>
+            {m.description && !open && <span className="quest-desc">{m.description}</span>}
             <span className="quest-meta">{milestoneMeta(m)}</span>
           </span>
         </button>
@@ -121,6 +122,7 @@ function QuestRow({ m, isNext, canLog, locked }: { m: Milestone; isNext: boolean
       </div>
       {open && (
         <div className="quest-detail">
+          {m.description && <p className="quest-desc-full">{m.description}</p>}
           {m.criterion && (
             <p className="quest-crit">
               <span className="mono-label">CLEARED WHEN</span> {m.criterion}

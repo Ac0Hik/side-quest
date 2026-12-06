@@ -39,7 +39,7 @@ const CRITERION_HINT: Record<EvidenceType, string> = {
   count: 'A full game, start to finish',
 };
 
-const blankMilestone = (): MilestoneDraft => ({ key: newId(), title: '', evidenceType: 'output', criterion: '', target: DEFAULT_TARGET, carry: false });
+const blankMilestone = (): MilestoneDraft => ({ key: newId(), title: '', description: '', evidenceType: 'output', criterion: '', target: DEFAULT_TARGET, carry: false });
 const blankLevel = (name = ''): LevelDraft => ({ key: newId(), name, description: '', milestones: [] });
 
 function move<T>(list: T[], from: number, to: number): T[] {
@@ -88,6 +88,16 @@ function MilestoneEditor({
         </div>
       </div>
       <input id={`quest-${m.key}`} type="text" value={m.title} onChange={(e) => onChange({ ...m, title: e.target.value })} placeholder="A concrete achievement" maxLength={120} />
+      <label className="field">
+        <span className="mono-label">DESCRIPTION (OPTIONAL)</span>
+        <textarea
+          rows={2}
+          value={m.description}
+          onChange={(e) => onChange({ ...m, description: e.target.value })}
+          placeholder="The story or flavor of this quest"
+          maxLength={600}
+        />
+      </label>
       <Segmented
         label={`Proof for quest ${n}`}
         value={m.evidenceType}

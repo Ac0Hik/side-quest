@@ -48,6 +48,33 @@ async function createSpanish(user: ReturnType<typeof userEvent.setup>) {
 }
 
 describe('app', () => {
+  it('quest descriptions show trimmed on the cards and in full when opened', async () => {
+    const user = await start();
+    const long = 'A long walk through every classic of the genre, one ticket at a time, until the lobby knows your name.';
+    await user.click(screen.getByRole('link', { name: '+ NEW SKILL' }));
+    await user.type(await screen.findByLabelText('NAME'), 'Cinema');
+    await user.click(screen.getByRole('button', { name: '+ ADD LEVEL' }));
+    await user.type(screen.getByLabelText('LEVEL 1'), 'Novice');
+    await user.click(screen.getByRole('button', { name: '+ ADD QUEST TO LEVEL 1' }));
+    await user.type(screen.getByLabelText('QUEST 1'), 'Onboarding');
+    const box = document.querySelector('.ed-quest textarea') as HTMLTextAreaElement;
+    expect(box.placeholder).toBe('The story or flavor of this quest');
+    await user.type(box, long);
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await screen.findByRole('heading', { name: 'Cinema' });
+
+    // Collapsed row: one trimmed line.
+    expect(screen.getByText(long).className).toBe('quest-desc');
+    await user.click(screen.getByRole('button', { name: /Onboarding/ }));
+    expect(screen.getByText(long).className).toBe('quest-desc-full');
+
+    await user.click(screen.getByRole('link', { name: /^Log progress/ }));
+    expect((await screen.findByText(long)).className).toBe('quest-desc-full');
+
+    await user.click(screen.getByRole('link', { name: 'QUESTS' }));
+    expect((await screen.findByText(long)).className).toBe('quest-desc');
+  });
+
   it('templates: guild ranks with count quests, save as template, reuse it for a new skill', async () => {
     const user = await start();
     await user.click(screen.getByRole('link', { name: '+ NEW SKILL' }));

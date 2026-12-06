@@ -123,7 +123,7 @@ export function rankLadder(set: RankSet, counter: { goal: number; steps: number 
       const target = targets[next];
       const carry = next > 0;
       next += 1;
-      return { key: newKey(), title: `${set.stems[li]} ${roman(k + 1)}`, evidenceType: 'count' as const, criterion: '', target, carry };
+      return { key: newKey(), title: `${set.stems[li]} ${roman(k + 1)}`, description: '', evidenceType: 'count' as const, criterion: '', target, carry };
     });
     return { key: newKey(), name, description: set.descriptions[li], milestones };
   });
@@ -149,6 +149,7 @@ export function bodyFromLevels(levels: LevelDraft[], practice: PracticeUnit, uni
       description: l.description.trim(),
       quests: l.milestones.map((m) => ({
         title: m.title.trim(),
+        description: m.description.trim(),
         evidenceType: m.evidenceType,
         criterion: m.criterion.trim(),
         target: m.target,
@@ -166,7 +167,7 @@ export function bodyFromSkill(skill: Skill): TemplateBody {
     levels: skill.levels.map((l) => ({
       name: l.name,
       description: l.description,
-      quests: l.milestones.map((m) => ({ title: m.title, evidenceType: m.evidenceType, criterion: m.criterion, target: m.target, carry: m.carry })),
+      quests: l.milestones.map((m) => ({ title: m.title, description: m.description, evidenceType: m.evidenceType, criterion: m.criterion, target: m.target, carry: m.carry })),
     })),
   };
 }
