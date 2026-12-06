@@ -16,7 +16,7 @@ function SkillCard({ skill }: { skill: Skill }) {
   const status = stalled
     ? `Idle ${plural(idleDays(skill, now), 'day')} · losing momentum`
     : `${levelName} · ${last === null ? 'No progress yet' : relativeDay(last, now)}`;
-  const quest = p.next ? p.next.title : p.complete ? 'Mark it mastered or add a level' : 'Add your first quest';
+  const quest = p.next ? (p.next.evidenceType === 'count' ? `${p.next.title} · ${p.next.logged}/${p.next.target}` : p.next.title) : p.complete ? 'Mark it mastered or add a level' : 'Add your first quest';
   const footer = p.complete
     ? 'ALL LEVELS CLEARED'
     : p.empty

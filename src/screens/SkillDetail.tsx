@@ -1,6 +1,7 @@
 import { useState } from 'react';
-import { duration, plural, relativeDay, safeUrl, shortDate } from '../core/format';
-import { allEvidence, progress, totalMinutes } from '../core/selectors';
+import { duration, plural, practiceAmount, relativeDay, safeUrl, shortDate } from '../core/format';
+import { COUNT_MAX, MINUTES_MAX } from '../core/reducer';
+import { allEvidence, practiceTotal, progress } from '../core/selectors';
 import type { Evidence, EventDraft, Milestone, Skill, SkillState } from '../core/types';
 import { newId } from '../store/db';
 import { useStore } from '../store/store';
@@ -18,12 +19,21 @@ const STATE_LABEL: Record<SkillState, string> = {
 
 /** Mono line under a quest title, e.g. "SELF-RATING · Last 6/10 · clears at 7/10". */
 export function milestoneMeta(m: Milestone): string {
+  if (m.evidenceType === 'count') return `COUNT · ${m.logged}/${m.target}${m.done ? ' · cleared' : ''}`;
   const kind = m.evidenceType === 'rating' ? 'SELF-RATING' : 'OUTPUT';
   const last = m.evidence[m.evidence.length - 1];
   let note: string;
   if (m.done) {
     const clearedBy = [...m.evidence].reverse().find((e) => e.cleared) ?? last;
-    note = clearedBy.type === 'rating' ? `Rated ${clearedBy.rating}/10` : clearedBy.link ? 'Proof linked' : 'Proof noted';
+    note = !clearedBy
+      ? 'Cleared'
+      : clearedBy.type === 'rating'
+        ? `Rated ${clearedBy.rating}/10`
+        : clearedBy.type === 'count'
+          ? `Logged ${m.logged}`
+          : clearedBy.link
+            ? 'Proof linked'
+            : 'Proof noted';
   } else if (m.evidenceType === 'rating') {
     note = last?.type === 'rating' ? `Last ${last.rating}/10 · clears at ${m.target}/10` : `Clears at ${m.target}/10`;
   } else {
@@ -42,6 +52,11 @@ function EvidenceLine({ e }: { e: Evidence }) {
           <span>
             Rated {e.rating}/10 <span className="muted">· target {e.target}/10</span>
           </span>
+        ) : e.type === 'count' ? (
+          <span>
+            +{e.amount}
+            {e.note && <span className="muted"> · {e.note}</span>}
+          </span>
         ) : (
           <>
             {e.link &&
@@ -55,6 +70,7 @@ function EvidenceLine({ e }: { e: Evidence }) {
             {e.note && <span className="ev-text">{e.note}</span>}
           </>
         )}
+        {e.minutes !== undefined && <span className="muted">{duration(e.minutes)}</span>}
       </span>
     </li>
   );
@@ -142,19 +158,29 @@ function QuestRow({ m, isNext, canLog, locked }: { m: Milestone; isNext: boolean
 function Sessions({ skill }: { skill: Skill }) {
   const { dispatch, now } = useStore();
   const flash = useToast();
-  const [minutes, setMinutes] = useState('');
+  const [value, setValue] = useState('');
   const [note, setNote] = useState('');
+  const counting = skill.practice === 'count';
   const recent = [...skill.sessions].reverse().slice(0, 5);
 
   const save = (): void => {
-    const n = Number(minutes);
-    if (!Number.isFinite(n) || n <= 0 || n > 24 * 60) {
-      flash('Enter minutes practiced');
-      return;
+    const n = Number(value);
+    let draft: EventDraft;
+    if (counting) {
+      if (!Number.isInteger(n) || n < 1 || n > COUNT_MAX) {
+        flash(`Enter how many ${skill.unit || 'times'}`);
+        return;
+      }
+      draft = { type: 'session.count', p: { sessionId: newId(), skillId: skill.id, amount: n, note: note.trim() } };
+    } else {
+      if (!Number.isFinite(n) || n <= 0 || n > MINUTES_MAX) {
+        flash('Enter minutes practiced');
+        return;
+      }
+      draft = { type: 'session.log', p: { sessionId: newId(), skillId: skill.id, minutes: Math.round(n), note: note.trim() } };
     }
-    const draft: EventDraft = { type: 'session.log', p: { sessionId: newId(), skillId: skill.id, minutes: Math.round(n), note: note.trim() } };
     void dispatch([draft]).then(() => {
-      setMinutes('');
+      setValue('');
       setNote('');
       flash('Session logged');
     });
@@ -162,11 +188,19 @@ function Sessions({ skill }: { skill: Skill }) {
 
   return (
     <section className="stack-sm">
-      <SectionLabel>PRACTICE TIME · {duration(totalMinutes(skill))} · CONTEXT, NOT PROGRESS</SectionLabel>
+      <SectionLabel>PRACTICE · {practiceAmount(skill, practiceTotal(skill)).toUpperCase()} · CONTEXT, NOT PROGRESS</SectionLabel>
       <div className="session-form">
         <label className="field session-min">
-          <span className="mono-label">MINUTES</span>
-          <input type="number" inputMode="numeric" min="1" max="1440" value={minutes} onChange={(e) => setMinutes(e.target.value)} placeholder="30" />
+          <span className="mono-label">{counting ? (skill.unit || 'times').toUpperCase() : 'MINUTES'}</span>
+          <input
+            type="number"
+            inputMode="numeric"
+            min="1"
+            max={counting ? COUNT_MAX : MINUTES_MAX}
+            value={value}
+            onChange={(e) => setValue(e.target.value)}
+            placeholder={counting ? '1' : '30'}
+          />
         </label>
         <label className="field session-note">
           <span className="mono-label">NOTE (OPTIONAL)</span>
@@ -183,7 +217,7 @@ function Sessions({ skill }: { skill: Skill }) {
               <span className="ev-date">{relativeDay(s.ts, now).toUpperCase()}</span>
               <span className="ev-body">
                 <span>
-                  {duration(s.minutes)}
+                  {s.amount === null ? duration(s.minutes) : `${s.amount} ${skill.unit || 'times'}`}
                   {s.note && <span className="muted"> · {s.note}</span>}
                 </span>
               </span>
@@ -309,9 +343,11 @@ export function SkillDetail({ id }: { id: string }) {
                   <span className="muted">
                     {evidence.type === 'rating'
                       ? `Rated ${evidence.rating}/10${evidence.cleared ? ' · cleared' : ''}`
-                      : evidence.link
-                        ? 'Proof linked · cleared'
-                        : 'Proof noted · cleared'}
+                      : evidence.type === 'count'
+                        ? `+${evidence.amount}${evidence.cleared ? ' · cleared' : ''}`
+                        : evidence.link
+                          ? 'Proof linked · cleared'
+                          : 'Proof noted · cleared'}
                   </span>
                 </span>
               </li>

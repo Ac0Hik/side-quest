@@ -14,6 +14,7 @@ import {
   type EvidenceType,
   type Level,
   type Milestone,
+  type PracticeUnit,
   type Session,
   type SettingKey,
   type Skill,
@@ -26,6 +27,10 @@ export const CAP_MIN = 1;
 export const CAP_MAX = 20;
 export const STALL_MIN = 1;
 export const STALL_MAX = 365;
+/** Largest target for a count quest, and largest single count log. */
+export const COUNT_MAX = 10000;
+export const MINUTES_MAX = 24 * 60;
+export const UNIT_MAX = 30;
 
 /** Total order used for replay: timestamp, then device, then per-device sequence. */
 export function compareEvents(a: AppEvent, b: AppEvent): number {
@@ -83,6 +88,8 @@ interface RSkill {
   why: Register<string>;
   tags: Register<string[]>;
   state: Register<SkillState>;
+  practice: Register<PracticeUnit>;
+  unit: Register<string>;
   deletedBy: AppEvent | null;
   keptAt: number | null;
 }
@@ -96,7 +103,14 @@ interface RLevel {
   deletedBy: AppEvent | null;
 }
 
-type MilestoneLogItem = { kind: 'evidence'; evidence: Evidence; src: AppEvent } | { kind: 'reopen' };
+/**
+ * Everything that can change whether a quest is cleared, in replay order.
+ * `config` is a snapshot of type and target after either one changed.
+ */
+type MilestoneLogItem =
+  | { kind: 'evidence'; evidence: Evidence; src: AppEvent }
+  | { kind: 'reopen' }
+  | { kind: 'config'; ts: number; evidenceType: EvidenceType; target: number };
 
 interface RMilestone {
   id: string;
@@ -119,10 +133,17 @@ const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFin
 const isId = (v: unknown): v is string => isStr(v) && v.length > 0;
 const isName = (v: unknown): v is string => isStr(v) && v.trim().length > 0;
 const isState = (v: unknown): v is SkillState => SKILL_STATES.includes(v as SkillState);
-const isEvidenceType = (v: unknown): v is EvidenceType => v === 'output' || v === 'rating';
+const isEvidenceType = (v: unknown): v is EvidenceType => v === 'output' || v === 'rating' || v === 'count';
+const isPractice = (v: unknown): v is PracticeUnit => v === 'time' || v === 'count';
+const isUnit = (v: unknown): v is string => isStr(v) && v.trim().length <= UNIT_MAX;
 const isIntIn = (v: unknown, min: number, max: number): v is number =>
   isNum(v) && Number.isInteger(v) && v >= min && v <= max;
-const isTarget = (v: unknown): v is number => isIntIn(v, RATING_MIN, RATING_MAX);
+/** Rating quests use 1–10 (the editor enforces that); count quests go higher. */
+const isTarget = (v: unknown): v is number => isIntIn(v, 1, COUNT_MAX);
+const isRating = (v: unknown): v is number => isIntIn(v, RATING_MIN, RATING_MAX);
+/** Optional practice minutes on a quest log; anything invalid is dropped, not the whole log. */
+const withMinutes = (v: unknown): { minutes?: number } =>
+  isNum(v) && v > 0 && v <= MINUTES_MAX ? { minutes: Math.round(v) } : {};
 
 export function normalizeTags(v: unknown): string[] | null {
   if (!Array.isArray(v) || !v.every(isStr)) return null;
@@ -152,11 +173,13 @@ const FIELD_LABELS: Record<string, string> = {
   why: 'Why',
   tags: 'Tags',
   state: 'State',
+  practice: 'Practice measured in',
+  unit: 'Practice unit',
   description: 'Description',
   title: 'Title',
   evidenceType: 'Evidence type',
   criterion: 'Cleared when',
-  target: 'Target score',
+  target: 'Target',
   activeCap: 'Active skill slots',
   stallDays: 'Flag as stalled after',
 };
@@ -191,6 +214,8 @@ export function replay(events: readonly AppEvent[]): AppState {
           why: reg(ev, p.why),
           tags: reg(ev, tags),
           state: reg(ev, p.state),
+          practice: reg(ev, isPractice(p.practice) ? p.practice : 'time'),
+          unit: reg(ev, isUnit(p.unit) ? p.unit.trim() : ''),
           deletedBy: null,
           keptAt: null,
         });
@@ -205,6 +230,8 @@ export function replay(events: readonly AppEvent[]): AppState {
           const tags = normalizeTags(p.value);
           if (tags) s.tags.set(ev, tags);
         } else if (p.field === 'state' && isState(p.value)) s.state.set(ev, p.value);
+        else if (p.field === 'practice' && isPractice(p.value)) s.practice.set(ev, p.value);
+        else if (p.field === 'unit' && isUnit(p.value)) s.unit.set(ev, p.value.trim());
         break;
       }
       case 'skill.delete': {
@@ -268,7 +295,7 @@ export function replay(events: readonly AppEvent[]): AppState {
           target: reg(ev, p.target),
           order: reg(ev, p.order),
           deletedBy: null,
-          log: [],
+          log: [{ kind: 'config', ts: ev.ts, evidenceType: p.evidenceType, target: p.target }],
         });
         break;
       }
@@ -280,6 +307,9 @@ export function replay(events: readonly AppEvent[]): AppState {
         else if (p.field === 'criterion' && isStr(p.value)) m.criterion.set(ev, p.value);
         else if (p.field === 'target' && isTarget(p.value)) m.target.set(ev, p.value);
         else if (p.field === 'order' && isNum(p.value)) m.order.set(ev, p.value);
+        if (p.field === 'evidenceType' || p.field === 'target') {
+          m.log.push({ kind: 'config', ts: ev.ts, evidenceType: m.evidenceType.value, target: m.target.value });
+        }
         break;
       }
       case 'milestone.delete': {
@@ -294,7 +324,7 @@ export function replay(events: readonly AppEvent[]): AppState {
       }
       case 'milestone.rate': {
         const m = isId(p.milestoneId) ? milestones.get(p.milestoneId) : undefined;
-        if (!m || !isIntIn(p.rating, RATING_MIN, RATING_MAX) || !isTarget(p.target)) break;
+        if (!m || !isRating(p.rating) || !isRating(p.target)) break;
         m.log.push({
           kind: 'evidence',
           src: ev,
@@ -305,6 +335,7 @@ export function replay(events: readonly AppEvent[]): AppState {
             device: ev.device,
             rating: p.rating,
             target: p.target,
+            ...withMinutes(p.minutes),
             cleared: p.rating >= p.target,
           },
         });
@@ -324,7 +355,28 @@ export function replay(events: readonly AppEvent[]): AppState {
             device: ev.device,
             link: p.link.trim(),
             note: p.note.trim(),
+            ...withMinutes(p.minutes),
             cleared: true,
+          },
+        });
+        break;
+      }
+      case 'milestone.count': {
+        const m = isId(p.milestoneId) ? milestones.get(p.milestoneId) : undefined;
+        if (!m || !isIntIn(p.amount, 1, COUNT_MAX) || !isStr(p.note)) break;
+        m.log.push({
+          kind: 'evidence',
+          src: ev,
+          evidence: {
+            id: ev.id,
+            type: 'count',
+            ts: ev.ts,
+            device: ev.device,
+            amount: p.amount,
+            note: p.note.trim(),
+            ...withMinutes(p.minutes),
+            // Set below, once the running count is known.
+            cleared: false,
           },
         });
         break;
@@ -343,6 +395,22 @@ export function replay(events: readonly AppEvent[]): AppState {
           skillId: p.skillId,
           ts: ev.ts,
           minutes: p.minutes,
+          amount: null,
+          note: p.note,
+          deleted: false,
+        });
+        break;
+      }
+      case 'session.count': {
+        if (!isId(p.sessionId) || sessions.has(p.sessionId)) break;
+        if (!isId(p.skillId) || !skills.has(p.skillId)) break;
+        if (!isIntIn(p.amount, 1, COUNT_MAX) || !isStr(p.note)) break;
+        sessions.set(p.sessionId, {
+          id: p.sessionId,
+          skillId: p.skillId,
+          ts: ev.ts,
+          minutes: 0,
+          amount: p.amount,
           note: p.note,
           deleted: false,
         });
@@ -375,18 +443,36 @@ export function replay(events: readonly AppEvent[]): AppState {
   const milestonesByLevel = new Map<string, Milestone[]>();
   for (const m of milestones.values()) {
     if (m.deletedBy) continue;
+    // Walk the quest's history with the type and target it had at each point.
+    // Only a reopen takes a cleared quest back to open: changing its type or
+    // raising its target never does.
     let done = false;
     let doneAt: number | null = null;
+    let logged = 0;
+    let type: EvidenceType = m.evidenceType.value;
+    let target = m.target.value;
     const evidence: Evidence[] = [];
     for (const item of m.log) {
       if (item.kind === 'reopen') {
         done = false;
         doneAt = null;
-      } else {
-        evidence.push(item.evidence);
-        if (item.evidence.cleared && !done) {
+      } else if (item.kind === 'config') {
+        type = item.evidenceType;
+        target = item.target;
+        // Lowering the target, or turning an open quest into a count quest, can clear it.
+        if (!done && type === 'count' && logged >= target) {
           done = true;
-          doneAt = item.evidence.ts;
+          doneAt = item.ts;
+        }
+      } else {
+        let e = item.evidence;
+        logged += e.type === 'count' ? e.amount! : 1;
+        const clears = type === 'count' ? logged >= target : e.cleared;
+        if (e.type === 'count') e = { ...e, cleared: clears && !done };
+        evidence.push(e);
+        if (clears && !done) {
+          done = true;
+          doneAt = e.ts;
         }
       }
     }
@@ -399,6 +485,7 @@ export function replay(events: readonly AppEvent[]): AppState {
       target: m.target.value,
       order: m.order.value,
       evidence,
+      logged,
       done,
       doneAt,
     };
@@ -426,7 +513,7 @@ export function replay(events: readonly AppEvent[]): AppState {
   const sessionsBySkill = new Map<string, Session[]>();
   for (const s of sessions.values()) {
     if (s.deleted) continue;
-    const built: Session = { id: s.id, skillId: s.skillId, ts: s.ts, minutes: s.minutes, note: s.note };
+    const built: Session = { id: s.id, skillId: s.skillId, ts: s.ts, minutes: s.minutes, amount: s.amount, note: s.note };
     const list = sessionsBySkill.get(s.skillId);
     if (list) list.push(built);
     else sessionsBySkill.set(s.skillId, [built]);
@@ -444,6 +531,8 @@ export function replay(events: readonly AppEvent[]): AppState {
       createdAt: s.createdAt,
       stateSince: s.state.lastEvent.ts,
       keptAt: s.keptAt,
+      practice: s.practice.value,
+      unit: s.unit.value,
       levels: (levelsBySkill.get(s.id) ?? []).sort(byOrder),
       sessions: (sessionsBySkill.get(s.id) ?? []).sort((a, b) => a.ts - b.ts),
     });
@@ -479,6 +568,8 @@ export function replay(events: readonly AppEvent[]): AppState {
     fieldConflict('skill', s.id, 'why', skillLabel(s), s.why);
     fieldConflict('skill', s.id, 'tags', skillLabel(s), s.tags);
     fieldConflict('skill', s.id, 'state', skillLabel(s), s.state);
+    fieldConflict('skill', s.id, 'practice', skillLabel(s), s.practice);
+    fieldConflict('skill', s.id, 'unit', skillLabel(s), s.unit);
   }
   for (const l of levels.values()) {
     if (!levelVisible(l)) continue;

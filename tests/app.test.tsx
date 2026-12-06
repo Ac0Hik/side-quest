@@ -48,6 +48,51 @@ async function createSpanish(user: ReturnType<typeof userEvent.setup>) {
 }
 
 describe('app', () => {
+  it('count skill with a count quest: logs add up, feed practice, and clear the quest', async () => {
+    const user = await start();
+    await user.click(screen.getByRole('link', { name: '+ NEW SKILL' }));
+    await user.type(await screen.findByLabelText('NAME'), 'Basketball');
+    const practice = screen.getByRole('group', { name: 'Practice measured in' });
+    await user.click(within(practice).getByRole('button', { name: 'COUNT' }));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText(/Name what practice counts/)).toBeTruthy();
+    await user.type(screen.getByLabelText('WHAT YOU COUNT'), 'games');
+    await user.click(screen.getByRole('button', { name: '+ ADD LEVEL' }));
+    await user.type(screen.getByLabelText('LEVEL 1'), 'Rookie');
+    await user.click(screen.getByRole('button', { name: '+ ADD QUEST TO LEVEL 1' }));
+    await user.type(screen.getByLabelText('QUEST 1'), 'Play 10 official games');
+    await user.click(within(screen.getByRole('group', { name: 'Proof for quest 1' })).getByRole('button', { name: 'COUNT' }));
+    const times = screen.getByLabelText('times needed for quest 1');
+    await user.clear(times);
+    await user.type(times, '10');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await screen.findByRole('heading', { name: 'Basketball' });
+    expect(screen.getByText('COUNT · 0/10')).toBeTruthy();
+
+    // A practice game counts toward the total only.
+    await user.type(screen.getByLabelText('GAMES'), '2');
+    await user.click(screen.getByRole('button', { name: 'LOG SESSION' }));
+    expect(await screen.findByText(/PRACTICE · 2 GAMES/)).toBeTruthy();
+
+    await user.click(screen.getByRole('link', { name: /^Log progress/ }));
+    const howMany = await screen.findByLabelText('How many');
+    expect(screen.queryByText(/HOW LONG/)).toBeNull();
+    await user.clear(howMany);
+    await user.type(howMany, '3');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText('Logged +3 · 7 to go')).toBeTruthy();
+    expect(await screen.findByText('COUNT · 3/10')).toBeTruthy();
+    expect(screen.getByText(/PRACTICE · 5 GAMES/)).toBeTruthy();
+
+    await user.click(screen.getByRole('link', { name: /^Log progress/ }));
+    const rest = await screen.findByLabelText('How many');
+    await user.clear(rest);
+    await user.type(rest, '7');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText('Skill mastered')).toBeTruthy();
+    expect(await screen.findByText('COUNT · 10/10 · cleared')).toBeTruthy();
+  });
+
   it('starts empty and points at creating a skill', async () => {
     await start();
     expect(screen.getByText(/No active quests/)).toBeTruthy();

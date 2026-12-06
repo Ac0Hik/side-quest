@@ -1,4 +1,4 @@
-import { duration, plural, shortDate } from '../core/format';
+import { plural, practiceAmount, shortDate } from '../core/format';
 import { idleDays, weeklyReview } from '../core/selectors';
 import type { Skill, SkillState } from '../core/types';
 import { useStore } from '../store/store';
@@ -57,7 +57,12 @@ export function Review() {
           <p className="stat-label">QUESTS CLEARED</p>
         </div>
       </div>
-      {r.minutes > 0 && <p className="mono-note">PRACTICE TIME THIS WEEK · {duration(r.minutes)} · CONTEXT, NOT PROGRESS</p>}
+      {r.practice.length > 0 && (
+        <p className="mono-note">
+          PRACTICE THIS WEEK · {r.practice.map(({ skill, amount }) => `${skill.name} ${practiceAmount(skill, amount)}`.toUpperCase()).join(' · ')} · CONTEXT, NOT
+          PROGRESS
+        </p>
+      )}
 
       <SectionLabel>NEEDS A DECISION</SectionLabel>
       {r.needsDecision.map((s) => (
@@ -92,7 +97,7 @@ export function Review() {
                   {skill.name} · {milestone.title}
                 </span>
                 <span className={clearedQuest ? 'cleared-text' : 'muted'}>
-                  {evidence.type === 'rating' ? `Rated ${evidence.rating}/10` : 'Proof added'}
+                  {evidence.type === 'rating' ? `Rated ${evidence.rating}/10` : evidence.type === 'count' ? `+${evidence.amount}` : 'Proof added'}
                   {clearedQuest && ' · quest cleared'}
                 </span>
               </span>

@@ -2,17 +2,28 @@
 // Data stays named Skill / Level / Milestone in code; the UI says "quest".
 
 export type SkillState = 'wishlist' | 'active' | 'paused' | 'mastered' | 'dropped';
-export type EvidenceType = 'output' | 'rating';
+export type EvidenceType = 'output' | 'rating' | 'count';
+/** How a skill's practice adds up: minutes, or a count of something the user names. */
+export type PracticeUnit = 'time' | 'count';
 
 export const SKILL_STATES: readonly SkillState[] = ['wishlist', 'active', 'paused', 'mastered', 'dropped'];
 
-export type SkillField = 'name' | 'why' | 'tags' | 'state';
+export type SkillField = 'name' | 'why' | 'tags' | 'state' | 'practice' | 'unit';
 export type LevelField = 'name' | 'description' | 'order';
 export type MilestoneField = 'title' | 'evidenceType' | 'criterion' | 'target' | 'order';
 export type SettingKey = 'activeCap' | 'stallDays';
 
 export interface Payloads {
-  'skill.create': { skillId: string; name: string; why: string; tags: string[]; state: SkillState };
+  /** `practice` and `unit` were added later; older events leave them out and mean time. */
+  'skill.create': {
+    skillId: string;
+    name: string;
+    why: string;
+    tags: string[];
+    state: SkillState;
+    practice?: PracticeUnit;
+    unit?: string;
+  };
   'skill.set': { skillId: string; field: SkillField; value: unknown };
   'skill.delete': { skillId: string };
   'skill.restore': { skillId: string };
@@ -34,12 +45,19 @@ export interface Payloads {
   'milestone.set': { milestoneId: string; field: MilestoneField; value: unknown };
   'milestone.delete': { milestoneId: string };
   'milestone.restore': { milestoneId: string };
-  /** Self-rating evidence. `target` is the target the rating was judged against. */
-  'milestone.rate': { milestoneId: string; rating: number; target: number };
+  /**
+   * Self-rating evidence. `target` is the target the rating was judged against.
+   * Every quest log may carry `minutes`, which counts as practice time.
+   */
+  'milestone.rate': { milestoneId: string; rating: number; target: number; minutes?: number };
   /** Output evidence. */
-  'milestone.complete': { milestoneId: string; link: string; note: string };
+  'milestone.complete': { milestoneId: string; link: string; note: string; minutes?: number };
+  /** Count evidence: adds `amount` toward the quest's target. */
+  'milestone.count': { milestoneId: string; amount: number; note: string; minutes?: number };
   'milestone.reopen': { milestoneId: string };
   'session.log': { sessionId: string; skillId: string; minutes: number; note: string };
+  /** Practice on a count skill, in the skill's unit. */
+  'session.count': { sessionId: string; skillId: string; amount: number; note: string };
   'session.delete': { sessionId: string };
   'setting.set': { key: SettingKey; value: number };
 }
@@ -76,7 +94,14 @@ export interface Evidence {
   target?: number;
   link?: string;
   note?: string;
-  /** True when this entry met the bar (any output, or a rating at/above target). */
+  /** Count evidence only. */
+  amount?: number;
+  /** Practice time logged with the entry, if any. */
+  minutes?: number;
+  /**
+   * True when this entry met the bar: any output, a rating at/above target,
+   * or the count log that took the quest to its target.
+   */
   cleared: boolean;
 }
 
@@ -89,6 +114,8 @@ export interface Milestone {
   target: number;
   order: number;
   evidence: Evidence[];
+  /** Running count toward `target`: a count log adds its amount, any other log adds 1. */
+  logged: number;
   done: boolean;
   doneAt: number | null;
 }
@@ -106,7 +133,10 @@ export interface Session {
   id: string;
   skillId: string;
   ts: number;
+  /** 0 for count sessions. */
   minutes: number;
+  /** Set for count sessions, null for timed ones. */
+  amount: number | null;
   note: string;
 }
 
@@ -121,6 +151,9 @@ export interface Skill {
   stateSince: number;
   /** Last "keep" answer in the weekly review. */
   keptAt: number | null;
+  practice: PracticeUnit;
+  /** What a count skill counts ("games", "pages"). Kept when switching back to time. */
+  unit: string;
   levels: Level[];
   sessions: Session[];
 }

@@ -1016,6 +1016,11 @@ textarea {
   min-height: 0;
 }
 
+input[type='number'].count-input {
+  width: 112px;
+  text-align: center;
+}
+
 .row-link {
   color: var(--text);
   text-decoration: none;

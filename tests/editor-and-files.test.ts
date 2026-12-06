@@ -15,6 +15,8 @@ describe('skill editor diff', () => {
         why: 'Systems',
         tags: 'code, Code, systems',
         state: 'active',
+        practice: 'time',
+        unit: '',
         levels: [
           {
             key: 'a',

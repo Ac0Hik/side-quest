@@ -5,15 +5,16 @@ import {
   diffSkill,
   draftFromSkill,
   evidenceLostBy,
+  questsClearedBy,
   validateDraft,
   type LevelDraft,
   type MilestoneDraft,
   type SkillDraft,
 } from '../core/actions';
 import { plural } from '../core/format';
-import { RATING_MAX, RATING_MIN } from '../core/reducer';
+import { COUNT_MAX, RATING_MAX, RATING_MIN, UNIT_MAX } from '../core/reducer';
 import { activeSkills } from '../core/selectors';
-import type { EvidenceType, Skill } from '../core/types';
+import type { EvidenceType, PracticeUnit, Skill } from '../core/types';
 import { newId } from '../store/db';
 import { useStore } from '../store/store';
 import { BackLink, ConfirmButton, Empty, ScreenHead, SectionLabel, Segmented, Stepper } from '../ui/bits';
@@ -23,7 +24,25 @@ import { useToast } from '../ui/toast';
 const EVIDENCE_OPTIONS: { value: EvidenceType; label: string }[] = [
   { value: 'output', label: 'OUTPUT' },
   { value: 'rating', label: 'SELF-RATING' },
+  { value: 'count', label: 'COUNT' },
 ];
+
+const PRACTICE_OPTIONS: { value: PracticeUnit; label: string }[] = [
+  { value: 'time', label: 'TIME' },
+  { value: 'count', label: 'COUNT' },
+];
+
+const CRITERION_LABEL: Record<EvidenceType, string> = {
+  output: 'WHAT COUNTS AS PROOF (OPTIONAL)',
+  rating: 'CLEARED WHEN',
+  count: 'WHAT COUNTS AS ONE (OPTIONAL)',
+};
+
+const CRITERION_HINT: Record<EvidenceType, string> = {
+  output: 'Link a recording',
+  rating: 'I can order a full meal without switching to English.',
+  count: 'A full game, start to finish',
+};
 
 const blankMilestone = (): MilestoneDraft => ({ key: newId(), title: '', evidenceType: 'output', criterion: '', target: DEFAULT_TARGET });
 const blankLevel = (name = ''): LevelDraft => ({ key: newId(), name, description: '', milestones: [] });
@@ -71,14 +90,20 @@ function MilestoneEditor({
         </div>
       </div>
       <input id={`quest-${m.key}`} type="text" value={m.title} onChange={(e) => onChange({ ...m, title: e.target.value })} placeholder="A concrete achievement" maxLength={120} />
-      <Segmented label={`Proof for quest ${n}`} value={m.evidenceType} options={EVIDENCE_OPTIONS} onChange={(evidenceType) => onChange({ ...m, evidenceType })} />
+      <Segmented
+        label={`Proof for quest ${n}`}
+        value={m.evidenceType}
+        options={EVIDENCE_OPTIONS}
+        // A count target can be above 10; a rating target cannot.
+        onChange={(evidenceType) => onChange({ ...m, evidenceType, target: evidenceType === 'rating' ? Math.min(m.target, RATING_MAX) : m.target })}
+      />
       <label className="field">
-        <span className="mono-label">{m.evidenceType === 'rating' ? 'CLEARED WHEN' : 'WHAT COUNTS AS PROOF (OPTIONAL)'}</span>
+        <span className="mono-label">{CRITERION_LABEL[m.evidenceType]}</span>
         <textarea
           rows={2}
           value={m.criterion}
           onChange={(e) => onChange({ ...m, criterion: e.target.value })}
-          placeholder={m.evidenceType === 'rating' ? 'I can order a full meal without switching to English.' : 'Link a recording'}
+          placeholder={CRITERION_HINT[m.evidenceType]}
           maxLength={400}
         />
       </label>
@@ -88,6 +113,21 @@ function MilestoneEditor({
           <Stepper label={`target score for quest ${n}`} value={m.target} min={RATING_MIN} max={RATING_MAX} display={`${m.target}/10`} onChange={(target) => onChange({ ...m, target })} />
         </div>
       )}
+      {m.evidenceType === 'count' && (
+        <label className="setting-row bare">
+          <span>Clears after</span>
+          <input
+            type="number"
+            inputMode="numeric"
+            className="count-input"
+            aria-label={`times needed for quest ${n}`}
+            min="1"
+            max={COUNT_MAX}
+            value={Number.isNaN(m.target) ? '' : m.target}
+            onChange={(e) => onChange({ ...m, target: e.target.value === '' ? NaN : Number(e.target.value) })}
+          />
+        </label>
+      )}
     </div>
   );
 }
@@ -96,8 +136,9 @@ function Editor({ existing, initialState }: { existing: Skill | null; initialSta
   const { state, dispatch } = useStore();
   const flash = useToast();
   const [draft, setDraft] = useState<SkillDraft>(() =>
-    existing ? draftFromSkill(existing) : { name: '', why: '', tags: '', state: initialState, levels: [] },
+    existing ? draftFromSkill(existing) : { name: '', why: '', tags: '', state: initialState, practice: 'time', unit: '', levels: [] },
   );
+  // Set once the user has seen the warnings about removed entries or quests this save clears.
   const [confirmLoss, setConfirmLoss] = useState(false);
   const [saving, setSaving] = useState(false);
 
@@ -118,7 +159,8 @@ function Editor({ existing, initialState }: { existing: Skill | null; initialSta
       return;
     }
     const lost = evidenceLostBy(existing, draft);
-    if (lost > 0 && !confirmLoss) {
+    const clears = questsClearedBy(existing, draft);
+    if ((lost > 0 || clears > 0) && !confirmLoss) {
       setConfirmLoss(true);
       return;
     }
@@ -145,6 +187,9 @@ function Editor({ existing, initialState }: { existing: Skill | null; initialSta
     });
   };
 
+  const lostCount = evidenceLostBy(existing, draft);
+  const clearCount = questsClearedBy(existing, draft);
+
   return (
     <div className="stack narrow">
       <BackLink to={back}>{existing ? existing.name : initialState === 'wishlist' ? 'WISHLIST' : 'QUEST LOG'}</BackLink>
@@ -162,6 +207,20 @@ function Editor({ existing, initialState }: { existing: Skill | null; initialSta
         <span className="mono-label">TAGS (COMMA-SEPARATED)</span>
         <input type="text" value={draft.tags} onChange={(e) => update({ tags: e.target.value })} placeholder="language, music" maxLength={200} autoCapitalize="none" />
       </label>
+
+      <div className="stack-sm">
+        <SectionLabel>PRACTICE MEASURED IN</SectionLabel>
+        <Segmented label="Practice measured in" value={draft.practice} options={PRACTICE_OPTIONS} onChange={(practice) => update({ practice })} />
+        {draft.practice === 'count' && (
+          <label className="field">
+            <span className="mono-label">WHAT YOU COUNT</span>
+            <input type="text" value={draft.unit} onChange={(e) => update({ unit: e.target.value })} placeholder="games, pages, drawings…" maxLength={UNIT_MAX} autoCapitalize="none" />
+          </label>
+        )}
+        {existing && existing.practice === 'time' && draft.practice === 'count' && (
+          <p className="mono-note">PAST TIMED SESSIONS COUNT AS 1 EACH. NOTHING LOGGED IS CHANGED.</p>
+        )}
+      </div>
 
       {!existing && (
         <div className="stack-sm">
@@ -246,12 +305,18 @@ function Editor({ existing, initialState }: { existing: Skill | null; initialSta
 
       {confirmLoss && (
         <p className="warn-box" role="alert">
-          Saving removes quests that hold {plural(evidenceLostBy(existing, draft), 'logged entry', 'logged entries')}. Press Save again to confirm.
+          {[
+            lostCount > 0 && `Saving removes quests that hold ${plural(lostCount, 'logged entry', 'logged entries')}.`,
+            clearCount > 0 && `Saving this clears ${plural(clearCount, 'quest')}.`,
+          ]
+            .filter(Boolean)
+            .join(' ')}{' '}
+          Press Save again to confirm.
         </p>
       )}
 
       <button type="button" className="btn-primary" onClick={save} disabled={saving}>
-        {confirmLoss ? 'Save and remove' : 'Save'}
+        {confirmLoss ? (lostCount > 0 ? 'Save and remove' : 'Save and clear') : 'Save'}
       </button>
 
       {existing && <ConfirmButton label="DELETE SKILL" confirmLabel="TAP AGAIN TO DELETE FOR GOOD" onConfirm={remove} />}

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { safeUrl } from '../core/format';
-import { RATING_MAX, RATING_MIN } from '../core/reducer';
+import { COUNT_MAX, MINUTES_MAX, RATING_MAX, RATING_MIN } from '../core/reducer';
 import { findMilestone, progress } from '../core/selectors';
 import type { EventDraft } from '../core/types';
 import { useStore } from '../store/store';
@@ -24,6 +24,8 @@ export function LogProgress({ id }: { id: string }) {
   const [rating, setRating] = useState<number | null>(null);
   const [link, setLink] = useState('');
   const [note, setNote] = useState('');
+  const [amount, setAmount] = useState('1');
+  const [minutes, setMinutes] = useState('');
   const [saving, setSaving] = useState(false);
 
   const found = findMilestone(state, id);
@@ -37,32 +39,54 @@ export function LogProgress({ id }: { id: string }) {
   }
   const { skill, milestone: m } = found;
   const isRating = m.evidenceType === 'rating';
+  const isCount = m.evidenceType === 'count';
+  // On a time skill a quest log can carry how long it took, which counts as practice.
+  const askTime = skill.practice === 'time';
   const lastRating = [...m.evidence].reverse().find((e) => e.type === 'rating')?.rating;
 
   const save = (): void => {
     if (saving) return;
+    let mins: number | undefined;
+    if (askTime && minutes.trim()) {
+      mins = Number(minutes);
+      if (!Number.isFinite(mins) || mins <= 0 || mins > MINUTES_MAX) {
+        flash('Minutes must be 1–1440, or leave it empty');
+        return;
+      }
+      mins = Math.round(mins);
+    }
+    const time = mins === undefined ? {} : { minutes: mins };
     let draft: EventDraft;
     let cleared: boolean;
-    if (isRating) {
+    let n = 0;
+    if (isCount) {
+      n = Number(amount);
+      if (!Number.isInteger(n) || n < 1 || n > COUNT_MAX) {
+        flash(`Enter how many (1–${COUNT_MAX})`);
+        return;
+      }
+      draft = { type: 'milestone.count', p: { milestoneId: m.id, amount: n, note: note.trim(), ...time } };
+      cleared = m.logged + n >= m.target;
+    } else if (isRating) {
       if (rating === null) {
         flash('Pick a rating first');
         return;
       }
-      draft = { type: 'milestone.rate', p: { milestoneId: m.id, rating, target: m.target } };
+      draft = { type: 'milestone.rate', p: { milestoneId: m.id, rating, target: m.target, ...time } };
       cleared = rating >= m.target;
     } else {
       if (!link.trim() && !note.trim()) {
         flash('Add a link or note as proof');
         return;
       }
-      draft = { type: 'milestone.complete', p: { milestoneId: m.id, link: tidyLink(link), note: note.trim() } };
+      draft = { type: 'milestone.complete', p: { milestoneId: m.id, link: tidyLink(link), note: note.trim(), ...time } };
       cleared = true;
     }
 
     // Work out the toast from what this log changes: quest, level or whole skill.
     let msg: string;
     if (!cleared) {
-      msg = `Logged ${rating}/10 · ${m.target - rating!} to go`;
+      msg = isCount ? `Logged +${n} · ${m.target - m.logged - n} to go` : `Logged ${rating}/10 · ${m.target - rating!} to go`;
     } else {
       const before = progress(skill);
       const after = progress({
@@ -102,7 +126,30 @@ export function LogProgress({ id }: { id: string }) {
         </div>
       )}
 
-      {isRating ? (
+      {isCount ? (
+        <div className="stack-md">
+          <label className="setting-row bare">
+            <span className="prompt">How many?</span>
+            <input
+              type="number"
+              inputMode="numeric"
+              className="count-input"
+              aria-label="How many"
+              min="1"
+              max={COUNT_MAX}
+              value={amount}
+              onChange={(e) => setAmount(e.target.value)}
+            />
+          </label>
+          <label className="field">
+            <span className="mono-label">NOTE (OPTIONAL)</span>
+            <input type="text" value={note} onChange={(e) => setNote(e.target.value)} placeholder="Which one?" maxLength={200} />
+          </label>
+          <p className="mono-note">
+            {m.logged}/{m.target} SO FAR · CLEARS AT {m.target}
+          </p>
+        </div>
+      ) : isRating ? (
         <div className="stack-md">
           <p className="prompt">How true is that today?</p>
           <div className="ratings">
@@ -135,6 +182,13 @@ export function LogProgress({ id }: { id: string }) {
           </label>
           <p className="mono-note">A LINK OR A NOTE COUNTS AS PROOF</p>
         </div>
+      )}
+
+      {askTime && (
+        <label className="field">
+          <span className="mono-label">HOW LONG · MINUTES (OPTIONAL)</span>
+          <input type="number" inputMode="numeric" min="1" max={MINUTES_MAX} value={minutes} onChange={(e) => setMinutes(e.target.value)} placeholder="Adds to practice time" />
+        </label>
       )}
 
       <button type="button" className="btn-primary" onClick={save} disabled={saving}>

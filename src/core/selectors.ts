@@ -100,8 +100,28 @@ export function isStalled(skill: Skill, stallDays: number, now: number): boolean
   return skill.state === 'active' && idleDays(skill, now) >= stallDays;
 }
 
-export function totalMinutes(skill: Skill, since = 0): number {
-  return skill.sessions.reduce((sum, s) => (s.ts >= since ? sum + s.minutes : sum), 0);
+/**
+ * Practice since `since`, in the skill's unit: minutes for a time skill,
+ * a count for a count skill. Quest logs count as practice too.
+ * Stored logs are never converted: a timed log counts as 1 on a count skill,
+ * and a count log adds no minutes on a time skill.
+ */
+export function practiceTotal(skill: Skill, since = 0): number {
+  const counting = skill.practice === 'count';
+  let sum = 0;
+  for (const s of skill.sessions) {
+    if (s.ts < since) continue;
+    sum += counting ? (s.amount ?? 1) : s.minutes;
+  }
+  for (const l of skill.levels) {
+    for (const m of l.milestones) {
+      for (const e of m.evidence) {
+        if (e.ts < since) continue;
+        sum += counting ? (e.type === 'count' ? e.amount! : 1) : (e.minutes ?? 0);
+      }
+    }
+  }
+  return sum;
 }
 
 export interface ReviewEntry {
@@ -119,7 +139,8 @@ export interface Review {
   entries: ReviewEntry[];
   logs: number;
   questsCleared: number;
-  minutes: number;
+  /** Skills practiced in the window, each in its own unit. */
+  practice: { skill: Skill; amount: number }[];
   /** Stalled active skills that still need a keep / pause / drop answer. */
   needsDecision: Skill[];
   /** Other active skills with nothing logged this week. */
@@ -130,11 +151,12 @@ export function weeklyReview(state: AppState, now: number): Review {
   const from = now - REVIEW_DAYS * DAY;
   const entries: ReviewEntry[] = [];
   let questsCleared = 0;
-  let minutes = 0;
+  const practice: { skill: Skill; amount: number }[] = [];
   const loggedSkills = new Set<string>();
 
   for (const skill of state.skills) {
-    minutes += totalMinutes(skill, from);
+    const amount = practiceTotal(skill, from);
+    if (amount > 0) practice.push({ skill, amount });
     for (const { milestone, evidence } of allEvidence(skill)) {
       if (evidence.ts < from) continue;
       const clearedQuest = milestone.done && milestone.doneAt === evidence.ts && evidence.cleared;
@@ -150,5 +172,5 @@ export function weeklyReview(state: AppState, now: number): Review {
   const needsDecision = stalled.filter((s) => s.keptAt === null || s.keptAt < from);
   const quiet = active.filter((s) => !loggedSkills.has(s.id) && !needsDecision.includes(s));
 
-  return { from, to: now, entries, logs: entries.length, questsCleared, minutes, needsDecision, quiet };
+  return { from, to: now, entries, logs: entries.length, questsCleared, practice, needsDecision, quiet };
 }

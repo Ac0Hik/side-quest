@@ -1,6 +1,7 @@
 // Small display helpers. No colors or markup here.
 
 import { DAY } from './selectors';
+import type { Skill } from './types';
 
 const MONTHS = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
 
@@ -46,6 +47,11 @@ export function duration(minutes: number): string {
   const rest = m % 60;
   if (h === 0) return `${rest}M`;
   return rest === 0 ? `${h}H` : `${h}H ${rest}M`;
+}
+
+/** A practice amount in the skill's unit: "3H 20M" or "12 pages". */
+export function practiceAmount(skill: Pick<Skill, 'practice' | 'unit'>, amount: number): string {
+  return skill.practice === 'count' ? `${amount} ${skill.unit || 'times'}` : duration(amount);
 }
 
 export function plural(n: number, one: string, many = `${one}s`): string {

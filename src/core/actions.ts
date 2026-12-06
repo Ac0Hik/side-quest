@@ -2,8 +2,8 @@
 // Only fields that actually changed produce an event, so edits to different
 // fields on two devices merge without a conflict.
 
-import { normalizeTags, RATING_MAX, RATING_MIN } from './reducer';
-import type { EventDraft, EvidenceType, Skill, SkillState } from './types';
+import { COUNT_MAX, normalizeTags, RATING_MAX, RATING_MIN } from './reducer';
+import type { EventDraft, EvidenceType, PracticeUnit, Skill, SkillState } from './types';
 
 export interface MilestoneDraft {
   /** Set for milestones that already exist. */
@@ -31,6 +31,8 @@ export interface SkillDraft {
   tags: string;
   /** Only used when creating. */
   state: SkillState;
+  practice: PracticeUnit;
+  unit: string;
   levels: LevelDraft[];
 }
 
@@ -47,6 +49,8 @@ export function draftFromSkill(skill: Skill): SkillDraft {
     why: skill.why,
     tags: skill.tags.join(', '),
     state: skill.state,
+    practice: skill.practice,
+    unit: skill.unit,
     levels: skill.levels.map((l) => ({
       id: l.id,
       key: l.id,
@@ -67,12 +71,14 @@ export function draftFromSkill(skill: Skill): SkillDraft {
 /** First problem that blocks saving, or null. */
 export function validateDraft(draft: SkillDraft): string | null {
   if (!draft.name.trim()) return 'Give the skill a name';
+  if (draft.practice === 'count' && !draft.unit.trim()) return 'Name what practice counts (games, pages…)';
   for (const [i, l] of draft.levels.entries()) {
     if (!l.name.trim()) return `Name level ${i + 1}`;
     for (const m of l.milestones) {
       if (!m.title.trim()) return `Name every quest in ${l.name.trim()}`;
-      if (!Number.isInteger(m.target) || m.target < RATING_MIN || m.target > RATING_MAX) {
-        return `Target for ${m.title.trim()} must be ${RATING_MIN}–${RATING_MAX}`;
+      const [min, max] = m.evidenceType === 'count' ? [1, COUNT_MAX] : [RATING_MIN, RATING_MAX];
+      if (!Number.isInteger(m.target) || m.target < min || m.target > max) {
+        return `Target for ${m.title.trim()} must be ${min}–${max}`;
       }
     }
   }
@@ -94,14 +100,17 @@ export function diffSkill(
   const name = draft.name.trim();
   const why = draft.why.trim();
   const tags = parseTags(draft.tags);
+  const unit = draft.unit.trim();
   const skillId = existing?.id ?? newId();
 
   if (!existing) {
-    out.push({ type: 'skill.create', p: { skillId, name, why, tags, state: draft.state } });
+    out.push({ type: 'skill.create', p: { skillId, name, why, tags, state: draft.state, practice: draft.practice, unit } });
   } else {
     if (name !== existing.name) out.push({ type: 'skill.set', p: { skillId, field: 'name', value: name } });
     if (why !== existing.why) out.push({ type: 'skill.set', p: { skillId, field: 'why', value: why } });
     if (!sameTags(tags, existing.tags)) out.push({ type: 'skill.set', p: { skillId, field: 'tags', value: tags } });
+    if (draft.practice !== existing.practice) out.push({ type: 'skill.set', p: { skillId, field: 'practice', value: draft.practice } });
+    if (unit !== existing.unit) out.push({ type: 'skill.set', p: { skillId, field: 'unit', value: unit } });
   }
 
   const oldLevels = new Map((existing?.levels ?? []).map((l) => [l.id, l]));
@@ -170,4 +179,19 @@ export function evidenceLostBy(existing: Skill | null, draft: SkillDraft): numbe
     }
   }
   return lost;
+}
+
+/** How many open quests `draft` would clear on save, by lowering a count target or switching to count. */
+export function questsClearedBy(existing: Skill | null, draft: SkillDraft): number {
+  if (!existing) return 0;
+  const old = new Map(existing.levels.flatMap((l) => l.milestones).map((m) => [m.id, m]));
+  let cleared = 0;
+  for (const md of draft.levels.flatMap((l) => l.milestones)) {
+    const m = md.id ? old.get(md.id) : undefined;
+    if (!m || m.done || md.evidenceType !== 'count') continue;
+    // Only a changed type or target is saved, and only a saved change can clear.
+    const changed = md.evidenceType !== m.evidenceType || md.target !== m.target;
+    if (changed && m.logged >= md.target) cleared += 1;
+  }
+  return cleared;
 }

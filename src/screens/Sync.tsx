@@ -15,12 +15,13 @@ const VALUE_LABELS: Record<string, string> = {
   dropped: 'Dropped',
   output: 'Output',
   rating: 'Self-rating',
+  count: 'Count',
+  time: 'Time',
 };
 
 function showValue(field: string, value: unknown): string {
   if (Array.isArray(value)) return value.length ? value.join(', ') : '(none)';
-  if (field === 'state' || field === 'evidenceType') return VALUE_LABELS[String(value)] ?? String(value);
-  if (field === 'target') return `${String(value)}/10`;
+  if (field === 'state' || field === 'evidenceType' || field === 'practice') return VALUE_LABELS[String(value)] ?? String(value);
   if (field === 'stallDays') return plural(Number(value), 'day');
   const s = String(value);
   return s === '' ? '(empty)' : s;
