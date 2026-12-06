@@ -66,6 +66,22 @@ export function Settings({ theme, onTheme }: { theme: ThemeKey; onTheme: (t: The
         />
       </div>
 
+      <SectionLabel>MY TEMPLATES</SectionLabel>
+      {state.templates.map((t) => (
+        <Link key={t.id} to={{ name: 'template', id: t.id }} className="flat-card setting-row row-link">
+          <span>{t.name}</span>
+          <span className="row-arrow">
+            {plural(t.levels.length, 'LEVEL', 'LEVELS')} · {plural(t.levels.reduce((n, l) => n + l.quests.length, 0), 'QUEST', 'QUESTS')} →
+          </span>
+        </Link>
+      ))}
+      {state.templates.length === 0 && (
+        <p className="muted small">Save a skill as a template from its page, or build one here. Built-in rank sets are always offered when you build a ladder.</p>
+      )}
+      <Link to={{ name: 'template', id: 'new' }} className="btn-ghost btn-block">
+        + NEW TEMPLATE
+      </Link>
+
       <SectionLabel>DATA</SectionLabel>
       <Link to={{ name: 'sync' }} className={conflicts > 0 ? 'flat-card setting-row row-link warn-edge' : 'flat-card setting-row row-link'}>
         <span>Sync with another device</span>

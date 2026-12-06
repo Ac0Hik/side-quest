@@ -2,11 +2,13 @@ import { useState } from 'react';
 import { dayKey, dayToAt, duration, plural, practiceAmount, relativeDay, safeUrl, shortDate } from '../core/format';
 import { COUNT_MAX, MINUTES_MAX } from '../core/reducer';
 import { allEvidence, practiceTotal, progress } from '../core/selectors';
+import { bodyFromSkill } from '../core/templates';
 import type { Evidence, EventDraft, Milestone, Skill, SkillState } from '../core/types';
 import { newId } from '../store/db';
 import { useStore } from '../store/store';
 import { useActivation } from '../ui/activation';
 import { BackLink, ConfirmButton, DayField, Empty, Link, SectionLabel } from '../ui/bits';
+import { navigate } from '../ui/router';
 import { useToast } from '../ui/toast';
 
 const STATE_LABEL: Record<SkillState, string> = {
@@ -268,6 +270,15 @@ export function SkillDetail({ id }: { id: string }) {
   const parked = skill.state !== 'active';
   const history = allEvidence(skill).reverse();
 
+  // Copies the ladder (not the progress) and opens it, ready to rename or adapt.
+  const saveAsTemplate = (): void => {
+    const templateId = newId();
+    void dispatch([{ type: 'template.create', p: { templateId, name: skill.name, body: bodyFromSkill(skill) } }]).then(() => {
+      navigate({ name: 'template', id: templateId });
+      flash('Saved as a template');
+    });
+  };
+
   const setState = (value: SkillState, toast: string): void => {
     void dispatch([{ type: 'skill.set', p: { skillId: skill.id, field: 'state', value } }]).then(() => flash(toast));
   };
@@ -339,6 +350,11 @@ export function SkillDetail({ id }: { id: string }) {
       <Link to={{ name: 'edit', id: skill.id }} className="btn-outline btn-block">
         EDIT SKILL &amp; LADDER
       </Link>
+      {skill.levels.length > 0 && (
+        <button type="button" className="btn-ghost btn-block" onClick={saveAsTemplate}>
+          SAVE LADDER AS TEMPLATE
+        </button>
+      )}
 
       <Sessions skill={skill} />
 

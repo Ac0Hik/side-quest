@@ -81,6 +81,7 @@ All colors come from the tokens in `src/themes.ts`. To add a theme, add an entry
 | Output proof | A link or a note. File attachments are not supported. |
 | Self-rating | A quest stays cleared once a rating meets the target. *Reopen* on the quest undoes it. |
 | Count proof | Each log adds 1 (or more); the quest clears when the total reaches its target. Lowering the target to what's logged clears it; raising it never reopens a cleared quest. |
+| Templates | An empty ladder offers built-in rank sets (classic, guild, letter E–SS), optionally with generated count quests (gentle start), plus your own templates. Save any skill's ladder as a template; edit templates in Config. Skills made from a template are copies. |
 | Continue count | A count quest can start from the nearest count quest above it (even in an earlier level) instead of 0, making a running total. |
 | Fixing logs | Every log can be edited or deleted from Full history; fixes are new events, nothing stored is rewritten. A quest a fix leaves short of the bar it cleared at reopens. |
 | Log dates | Logs default to now and can be backdated, never future-dated. |

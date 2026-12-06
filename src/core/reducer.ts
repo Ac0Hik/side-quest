@@ -19,6 +19,9 @@ import {
   type SettingKey,
   type Skill,
   type SkillState,
+  type Template,
+  type TemplateBody,
+  type TemplateLevel,
 } from './types';
 
 export const RATING_MIN = 1;
@@ -31,6 +34,8 @@ export const STALL_MAX = 365;
 export const COUNT_MAX = 10000;
 export const MINUTES_MAX = 24 * 60;
 export const UNIT_MAX = 30;
+export const TEMPLATE_LEVELS_MAX = 50;
+export const TEMPLATE_QUESTS_MAX = 100;
 
 /** Total order used for replay: timestamp, then device, then per-device sequence. */
 export function compareEvents(a: AppEvent, b: AppEvent): number {
@@ -166,6 +171,26 @@ const isMinutes = (v: unknown): v is number => isNum(v) && v > 0 && v <= MINUTES
 const isAt = (v: unknown, ev: AppEvent): v is number => isNum(v) && v >= 0 && v <= ev.ts;
 const isStall = (v: unknown): v is number | null => v === null || isIntIn(v, 0, STALL_MAX);
 
+/** A template body from disk, cleaned up, or null if anything in it is off. */
+export function parseTemplateBody(v: unknown): TemplateBody | null {
+  if (!v || typeof v !== 'object') return null;
+  const o = v as Record<string, unknown>;
+  if (!isPractice(o.practice) || !isUnit(o.unit) || !Array.isArray(o.levels) || o.levels.length > TEMPLATE_LEVELS_MAX) return null;
+  const levels: TemplateLevel[] = [];
+  for (const raw of o.levels as unknown[]) {
+    const l = raw as Record<string, unknown> | null;
+    if (!l || !isName(l.name) || !isStr(l.description) || !Array.isArray(l.quests) || l.quests.length > TEMPLATE_QUESTS_MAX) return null;
+    const quests = [];
+    for (const rq of l.quests as unknown[]) {
+      const q = rq as Record<string, unknown> | null;
+      if (!q || !isName(q.title) || !isEvidenceType(q.evidenceType) || !isStr(q.criterion) || !isTarget(q.target)) return null;
+      quests.push({ title: q.title.trim(), evidenceType: q.evidenceType, criterion: q.criterion, target: q.target, carry: q.carry === true });
+    }
+    levels.push({ name: l.name.trim(), description: l.description, quests });
+  }
+  return { practice: o.practice, unit: o.unit.trim(), levels };
+}
+
 export function normalizeTags(v: unknown): string[] | null {
   if (!Array.isArray(v) || !v.every(isStr)) return null;
   const seen = new Set<string>();
@@ -220,6 +245,8 @@ export function replay(events: readonly AppEvent[]): AppState {
   const levelsOfSkill = new Map<string, RLevel[]>();
   const milestonesOfLevel = new Map<string, RMilestone[]>();
   const evidenceById = new Map<string, REvidence>();
+  // Templates take the latest write; a ladder is not worth a conflict screen.
+  const templates = new Map<string, { id: string; createdAt: number; name: string; body: TemplateBody; deleted: boolean }>();
 
   const ordered = [...events].sort(compareEvents);
 
@@ -616,6 +643,28 @@ export function replay(events: readonly AppEvent[]): AppState {
         if (s) s.deleted = true;
         break;
       }
+      case 'template.create': {
+        if (!isId(p.templateId) || templates.has(p.templateId) || !isName(p.name)) break;
+        const body = parseTemplateBody(p.body);
+        if (!body) break;
+        templates.set(p.templateId, { id: p.templateId, createdAt: ev.ts, name: p.name.trim(), body, deleted: false });
+        break;
+      }
+      case 'template.set': {
+        const t = isId(p.templateId) ? templates.get(p.templateId) : undefined;
+        if (!t) break;
+        if (p.field === 'name' && isName(p.value)) t.name = p.value.trim();
+        else if (p.field === 'body') {
+          const body = parseTemplateBody(p.value);
+          if (body) t.body = body;
+        }
+        break;
+      }
+      case 'template.delete': {
+        const t = isId(p.templateId) ? templates.get(p.templateId) : undefined;
+        if (t) t.deleted = true;
+        break;
+      }
       case 'setting.set': {
         if (p.key === 'activeCap' && isIntIn(p.value, CAP_MIN, CAP_MAX)) {
           (settings.activeCap ??= new Register<number>()).set(ev, p.value);
@@ -789,8 +838,14 @@ export function replay(events: readonly AppEvent[]): AppState {
   conflicts.push(...deleteConflicts.values());
   conflicts.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
 
+  const outTemplates: Template[] = [...templates.values()]
+    .filter((t) => !t.deleted)
+    .map((t) => ({ id: t.id, name: t.name, createdAt: t.createdAt, ...t.body }))
+    .sort((a, b) => a.createdAt - b.createdAt || (a.id < b.id ? -1 : 1));
+
   return {
     skills: outSkills,
+    templates: outTemplates,
     settings: {
       activeCap: settings.activeCap?.value ?? DEFAULT_SETTINGS.activeCap,
       stallDays: settings.stallDays?.value ?? DEFAULT_SETTINGS.stallDays,

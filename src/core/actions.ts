@@ -41,7 +41,6 @@ export interface SkillDraft {
 }
 
 export const DEFAULT_TARGET = 7;
-export const DEFAULT_LADDER = ['Beginner', 'Intermediate', 'Advanced'];
 
 export function parseTags(text: string): string[] {
   return normalizeTags(text.split(',')) ?? [];
@@ -78,7 +77,12 @@ export function draftFromSkill(skill: Skill): SkillDraft {
 export function validateDraft(draft: SkillDraft): string | null {
   if (!draft.name.trim()) return 'Give the skill a name';
   if (draft.practice === 'count' && !draft.unit.trim()) return 'Name what practice counts (games, pages…)';
-  for (const [i, l] of draft.levels.entries()) {
+  return validateLadder(draft.levels);
+}
+
+/** First problem in a ladder of levels and quests, or null. Shared by skills and templates. */
+export function validateLadder(levels: LevelDraft[]): string | null {
+  for (const [i, l] of levels.entries()) {
     if (!l.name.trim()) return `Name level ${i + 1}`;
     for (const m of l.milestones) {
       if (!m.title.trim()) return `Name every quest in ${l.name.trim()}`;

@@ -78,6 +78,10 @@ export interface Payloads {
   'session.edit': { sessionId: string; minutes?: number; amount?: number; note?: string; at?: number };
   'session.delete': { sessionId: string };
   'setting.set': { key: SettingKey; value: number };
+  /** A reusable ladder. `body` is stored whole; edits replace it. */
+  'template.create': { templateId: string; name: string; body: TemplateBody };
+  'template.set': { templateId: string; field: 'name' | 'body'; value: unknown };
+  'template.delete': { templateId: string };
 }
 
 export type EventType = keyof Payloads;
@@ -225,8 +229,37 @@ export interface DeleteConflict {
 
 export type Conflict = FieldConflict | DeleteConflict;
 
+/** A quest as a template stores it: no progress, no ids. */
+export interface TemplateQuest {
+  title: string;
+  evidenceType: EvidenceType;
+  criterion: string;
+  target: number;
+  carry: boolean;
+}
+
+export interface TemplateLevel {
+  name: string;
+  description: string;
+  quests: TemplateQuest[];
+}
+
+export interface TemplateBody {
+  practice: PracticeUnit;
+  unit: string;
+  levels: TemplateLevel[];
+}
+
+export interface Template extends TemplateBody {
+  id: string;
+  name: string;
+  createdAt: number;
+}
+
 export interface AppState {
   skills: Skill[];
+  /** The user's own templates, oldest first. Built-in rank sets live in code. */
+  templates: Template[];
   settings: Settings;
   conflicts: Conflict[];
 }

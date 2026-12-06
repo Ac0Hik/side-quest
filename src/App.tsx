@@ -6,6 +6,7 @@ import { Review } from './screens/Review';
 import { Settings } from './screens/Settings';
 import { SkillDetail } from './screens/SkillDetail';
 import { SkillEditor } from './screens/SkillEditor';
+import { TemplateEditor } from './screens/TemplateEditor';
 import { Sync } from './screens/Sync';
 import { Wishlist } from './screens/Wishlist';
 import { StoreProvider, useStore } from './store/store';
@@ -30,6 +31,7 @@ function tabOf(route: Route, parked: boolean): Tab {
       return 'review';
     case 'config':
     case 'sync':
+    case 'template':
       return 'config';
     case 'new':
       return route.state === 'wishlist' ? 'wishlist' : 'home';
@@ -73,6 +75,9 @@ function Shell() {
       break;
     case 'history':
       content = <History key={route.id} id={route.id} />;
+      break;
+    case 'template':
+      content = <TemplateEditor key={route.id} id={route.id} />;
       break;
     case 'log':
       content = <LogProgress key={route.id} id={route.id} />;

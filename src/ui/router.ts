@@ -7,6 +7,8 @@ export type Route =
   | { name: 'home' }
   | { name: 'skill'; id: string }
   | { name: 'history'; id: string }
+  /** `id` is 'new' for a template being created. */
+  | { name: 'template'; id: string }
   | { name: 'log'; id: string }
   | { name: 'edit'; id: string }
   | { name: 'new'; state: 'active' | 'wishlist' }
@@ -23,6 +25,8 @@ export function parseRoute(hash: string): Route {
       return arg ? { name: 'skill', id: arg } : { name: 'home' };
     case 'history':
       return arg ? { name: 'history', id: arg } : { name: 'home' };
+    case 'template':
+      return arg ? { name: 'template', id: arg } : { name: 'config' };
     case 'log':
       return arg ? { name: 'log', id: arg } : { name: 'home' };
     case 'edit':
@@ -56,6 +60,7 @@ export function href(route: Route): string {
       return '#/';
     case 'skill':
     case 'history':
+    case 'template':
     case 'log':
     case 'edit':
       return `#/${route.name}/${encodeURIComponent(route.id)}`;

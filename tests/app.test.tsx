@@ -48,6 +48,37 @@ async function createSpanish(user: ReturnType<typeof userEvent.setup>) {
 }
 
 describe('app', () => {
+  it('templates: guild ranks with count quests, save as template, reuse it for a new skill', async () => {
+    const user = await start();
+    await user.click(screen.getByRole('link', { name: '+ NEW SKILL' }));
+    await user.type(await screen.findByLabelText('NAME'), 'Books');
+    await user.click(screen.getByRole('button', { name: /^Guild ranks/ }));
+    await user.click(screen.getByLabelText(/Also create count quests/));
+    expect(screen.getByText('TARGETS · 1, 3, 6, 11, 17, 25, 34, 44, 56, 69, 84, 100')).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'USE GUILD RANKS' }));
+    expect((screen.getByLabelText('LEVEL 6') as HTMLInputElement).value).toBe('Grandmaster');
+    expect(screen.getAllByDisplayValue('Novice II')).toHaveLength(1);
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await screen.findByRole('heading', { name: 'Books' });
+    expect(screen.getByText('LV 6 · Grandmaster')).toBeTruthy();
+
+    await user.click(screen.getByRole('button', { name: 'SAVE LADDER AS TEMPLATE' }));
+    expect(await screen.findByRole('heading', { name: 'Edit template' })).toBeTruthy();
+    const name = screen.getByLabelText('TEMPLATE NAME');
+    await user.clear(name);
+    await user.type(name, 'Collector ladder');
+    await user.click(screen.getByRole('button', { name: 'Save template' }));
+    expect(await screen.findByText('Collector ladder')).toBeTruthy();
+    expect(screen.getByText(/6 LEVELS · 12 QUESTS/)).toBeTruthy();
+
+    await user.click(screen.getByRole('link', { name: 'QUESTS' }));
+    await user.click(await screen.findByRole('link', { name: '+ NEW SKILL' }));
+    await user.type(await screen.findByLabelText('NAME'), 'Comics');
+    await user.click(screen.getByRole('button', { name: /^Collector ladder/ }));
+    await user.click(screen.getByRole('button', { name: 'USE COLLECTOR LADDER' }));
+    expect(screen.getAllByDisplayValue('Apprentice II')).toHaveLength(1);
+  });
+
   it('full history: filter, then fix a mistaken rating so the quest reopens', async () => {
     const user = await start();
     await createSpanish(user);
