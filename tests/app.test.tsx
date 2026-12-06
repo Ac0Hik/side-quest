@@ -48,6 +48,42 @@ async function createSpanish(user: ReturnType<typeof userEvent.setup>) {
 }
 
 describe('app', () => {
+  it('full history: filter, then fix a mistaken rating so the quest reopens', async () => {
+    const user = await start();
+    await createSpanish(user);
+    await user.click(screen.getByRole('link', { name: /^Log progress/ }));
+    // The date defaults to today and cannot go past it.
+    const when = (await screen.findByLabelText('WHEN')) as HTMLInputElement;
+    expect(when.value).toBe(when.max);
+    await user.click(screen.getByRole('button', { name: 'Rate 8 out of 10' }));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText('Quest cleared')).toBeTruthy();
+
+    await user.type(screen.getByLabelText('MINUTES'), '25');
+    await user.click(screen.getByRole('button', { name: 'LOG SESSION' }));
+    await screen.findByText('Session logged');
+
+    await user.click(screen.getByRole('link', { name: /FULL HISTORY/ }));
+    await screen.findByRole('heading', { name: 'History' });
+    expect(screen.getByText('2 ENTRIES · 25M PRACTICE')).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'PRACTICE' }));
+    expect(screen.getByText('1 ENTRY · 25M PRACTICE')).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'QUESTS' }));
+    expect(screen.getByText('Rated 8/10 · cleared')).toBeTruthy();
+
+    await user.click(screen.getByRole('button', { name: /Order food without English/ }));
+    const rating = screen.getByLabelText('RATING (1–10)');
+    await user.clear(rating);
+    await user.type(rating, '5');
+    await user.click(screen.getByRole('button', { name: 'SAVE FIX' }));
+    expect(await screen.findByText('Log fixed')).toBeTruthy();
+    expect(await screen.findByText('Rated 5/10')).toBeTruthy();
+
+    await user.click(screen.getByRole('link', { name: 'Spanish' }));
+    expect(await screen.findByText('SELF-RATING · Last 5/10 · clears at 7/10')).toBeTruthy();
+    expect(screen.getByText('Level 1 of 1 · 0 of 2 quests cleared')).toBeTruthy();
+  });
+
   it('count skill with a count quest: logs add up, feed practice, and clear the quest', async () => {
     const user = await start();
     await user.click(screen.getByRole('link', { name: '+ NEW SKILL' }));

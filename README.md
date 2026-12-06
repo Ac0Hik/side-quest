@@ -81,6 +81,10 @@ All colors come from the tokens in `src/themes.ts`. To add a theme, add an entry
 | Output proof | A link or a note. File attachments are not supported. |
 | Self-rating | A quest stays cleared once a rating meets the target. *Reopen* on the quest undoes it. |
 | Count proof | Each log adds 1 (or more); the quest clears when the total reaches its target. Lowering the target to what's logged clears it; raising it never reopens a cleared quest. |
+| Continue count | A count quest can start from the nearest count quest above it (even in an earlier level) instead of 0, making a running total. |
+| Fixing logs | Every log can be edited or deleted from Full history; fixes are new events, nothing stored is rewritten. A quest a fix leaves short of the bar it cleared at reopens. |
+| Log dates | Logs default to now and can be backdated, never future-dated. |
+| Stall per skill | Each skill uses the global stall setting, its own number of days, or never. |
 | Practice unit | Each skill counts practice in time or in a unit it names ("games"). Quest logs add to practice (minutes if given, or their count); practice never adds to quests. Switching to count counts each past timed session as 1; nothing stored is rewritten. |
 | Logging | Only Active skills can log progress. |
 | Theme | Chosen per device, not synced. Active cap and stall threshold are synced. |

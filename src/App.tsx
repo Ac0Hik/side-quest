@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { History } from './screens/History';
 import { Home } from './screens/Home';
 import { LogProgress } from './screens/LogProgress';
 import { Review } from './screens/Review';
@@ -33,6 +34,7 @@ function tabOf(route: Route, parked: boolean): Tab {
     case 'new':
       return route.state === 'wishlist' ? 'wishlist' : 'home';
     case 'skill':
+    case 'history':
     case 'edit':
       return parked ? 'wishlist' : 'home';
     default:
@@ -57,7 +59,7 @@ function Shell() {
     if (screen.current) screen.current.scrollTop = 0;
   }, [routeKey]);
 
-  const routeSkill = route.name === 'skill' || route.name === 'edit' ? state.skills.find((s) => s.id === route.id) : undefined;
+  const routeSkill = route.name === 'skill' || route.name === 'history' || route.name === 'edit' ? state.skills.find((s) => s.id === route.id) : undefined;
   const tab = tabOf(route, routeSkill !== undefined && routeSkill.state !== 'active');
   const conflicts = state.conflicts.length;
 
@@ -68,6 +70,9 @@ function Shell() {
       break;
     case 'skill':
       content = <SkillDetail key={route.id} id={route.id} />;
+      break;
+    case 'history':
+      content = <History key={route.id} id={route.id} />;
       break;
     case 'log':
       content = <LogProgress key={route.id} id={route.id} />;

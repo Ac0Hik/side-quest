@@ -147,3 +147,13 @@ export function Empty({ children }: { children: ReactNode }) {
 export function SectionLabel({ children }: { children: ReactNode }) {
   return <h2 className="section-label">{children}</h2>;
 }
+
+/** "When" for a log: a date picker that cannot go past today. */
+export function DayField({ value, onChange, max, label = 'WHEN' }: { value: string; onChange: (day: string) => void; max: string; label?: string }) {
+  return (
+    <label className="field">
+      <span className="mono-label">{label}</span>
+      <input type="date" value={value} max={max} onChange={(e) => onChange(e.target.value)} />
+    </label>
+  );
+}

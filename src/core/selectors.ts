@@ -1,6 +1,6 @@
 // Read-only views over the derived state: level progress, stalls, the weekly review.
 
-import type { AppState, Evidence, Level, Milestone, Skill } from './types';
+import type { AppState, Evidence, Level, Milestone, Session, Skill } from './types';
 
 export const DAY = 24 * 60 * 60 * 1000;
 export const REVIEW_DAYS = 7;
@@ -96,32 +96,47 @@ export function idleDays(skill: Skill, now: number): number {
   return daysBetween(Math.max(last ?? 0, skill.stateSince), now);
 }
 
-export function isStalled(skill: Skill, stallDays: number, now: number): boolean {
-  return skill.state === 'active' && idleDays(skill, now) >= stallDays;
+/** Days before this skill counts as stalled: its own setting, or the global one. 0 = never. */
+export function stallLimit(skill: Skill, stallDays: number): number {
+  return skill.stall ?? stallDays;
 }
 
+export function isStalled(skill: Skill, stallDays: number, now: number): boolean {
+  const limit = stallLimit(skill, stallDays);
+  return skill.state === 'active' && limit > 0 && idleDays(skill, now) >= limit;
+}
+
+/** One row of a skill's full history: a practice log or a quest log. */
+export type HistoryEntry =
+  | { kind: 'practice'; id: string; ts: number; session: Session; amount: number }
+  | { kind: 'quest'; id: string; ts: number; milestone: Milestone; evidence: Evidence; amount: number };
+
 /**
- * Practice since `since`, in the skill's unit: minutes for a time skill,
- * a count for a count skill. Quest logs count as practice too.
- * Stored logs are never converted: a timed log counts as 1 on a count skill,
- * and a count log adds no minutes on a time skill.
+ * Every practice and quest log of a skill, oldest first. `amount` is what the
+ * entry adds to practice in the skill's unit: minutes for a time skill, a
+ * count for a count skill. Stored logs are never converted: a timed log
+ * counts as 1 on a count skill, and a count log adds no minutes on a time skill.
  */
-export function practiceTotal(skill: Skill, since = 0): number {
+export function historyEntries(skill: Skill): HistoryEntry[] {
   const counting = skill.practice === 'count';
-  let sum = 0;
+  const out: HistoryEntry[] = [];
   for (const s of skill.sessions) {
-    if (s.ts < since) continue;
-    sum += counting ? (s.amount ?? 1) : s.minutes;
+    out.push({ kind: 'practice', id: s.id, ts: s.ts, session: s, amount: counting ? (s.amount ?? 1) : s.minutes });
   }
   for (const l of skill.levels) {
     for (const m of l.milestones) {
       for (const e of m.evidence) {
-        if (e.ts < since) continue;
-        sum += counting ? (e.type === 'count' ? e.amount! : 1) : (e.minutes ?? 0);
+        const amount = counting ? (e.type === 'count' ? e.amount! : 1) : (e.minutes ?? 0);
+        out.push({ kind: 'quest', id: e.id, ts: e.ts, milestone: m, evidence: e, amount });
       }
     }
   }
-  return sum;
+  return out.sort((a, b) => a.ts - b.ts || (a.id < b.id ? -1 : 1));
+}
+
+/** Practice since `since`, in the skill's unit. Quest logs count as practice too. */
+export function practiceTotal(skill: Skill, since = 0): number {
+  return historyEntries(skill).reduce((sum, h) => (h.ts >= since ? sum + h.amount : sum), 0);
 }
 
 export interface ReviewEntry {

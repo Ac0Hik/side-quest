@@ -1,12 +1,12 @@
 import { useState } from 'react';
-import { duration, plural, practiceAmount, relativeDay, safeUrl, shortDate } from '../core/format';
+import { dayKey, dayToAt, duration, plural, practiceAmount, relativeDay, safeUrl, shortDate } from '../core/format';
 import { COUNT_MAX, MINUTES_MAX } from '../core/reducer';
 import { allEvidence, practiceTotal, progress } from '../core/selectors';
 import type { Evidence, EventDraft, Milestone, Skill, SkillState } from '../core/types';
 import { newId } from '../store/db';
 import { useStore } from '../store/store';
 import { useActivation } from '../ui/activation';
-import { BackLink, ConfirmButton, Empty, Link, SectionLabel } from '../ui/bits';
+import { BackLink, ConfirmButton, DayField, Empty, Link, SectionLabel } from '../ui/bits';
 import { useToast } from '../ui/toast';
 
 const STATE_LABEL: Record<SkillState, string> = {
@@ -19,7 +19,7 @@ const STATE_LABEL: Record<SkillState, string> = {
 
 /** Mono line under a quest title, e.g. "SELF-RATING · Last 6/10 · clears at 7/10". */
 export function milestoneMeta(m: Milestone): string {
-  if (m.evidenceType === 'count') return `COUNT · ${m.logged}/${m.target}${m.done ? ' · cleared' : ''}`;
+  if (m.evidenceType === 'count') return `COUNT · ${m.logged}/${m.target}${m.carry ? ' · continues' : ''}${m.done ? ' · cleared' : ''}`;
   const kind = m.evidenceType === 'rating' ? 'SELF-RATING' : 'OUTPUT';
   const last = m.evidence[m.evidence.length - 1];
   let note: string;
@@ -160,28 +160,35 @@ function Sessions({ skill }: { skill: Skill }) {
   const flash = useToast();
   const [value, setValue] = useState('');
   const [note, setNote] = useState('');
+  const [day, setDay] = useState(() => dayKey(now));
   const counting = skill.practice === 'count';
   const recent = [...skill.sessions].reverse().slice(0, 5);
 
   const save = (): void => {
     const n = Number(value);
+    const when = dayToAt(day, Date.now());
+    if (!when) {
+      flash('Pick today or an earlier day');
+      return;
+    }
     let draft: EventDraft;
     if (counting) {
       if (!Number.isInteger(n) || n < 1 || n > COUNT_MAX) {
         flash(`Enter how many ${skill.unit || 'times'}`);
         return;
       }
-      draft = { type: 'session.count', p: { sessionId: newId(), skillId: skill.id, amount: n, note: note.trim() } };
+      draft = { type: 'session.count', p: { sessionId: newId(), skillId: skill.id, amount: n, note: note.trim(), ...when } };
     } else {
       if (!Number.isFinite(n) || n <= 0 || n > MINUTES_MAX) {
         flash('Enter minutes practiced');
         return;
       }
-      draft = { type: 'session.log', p: { sessionId: newId(), skillId: skill.id, minutes: Math.round(n), note: note.trim() } };
+      draft = { type: 'session.log', p: { sessionId: newId(), skillId: skill.id, minutes: Math.round(n), note: note.trim(), ...when } };
     }
     void dispatch([draft]).then(() => {
       setValue('');
       setNote('');
+      setDay(dayKey(Date.now()));
       flash('Session logged');
     });
   };
@@ -206,6 +213,9 @@ function Sessions({ skill }: { skill: Skill }) {
           <span className="mono-label">NOTE (OPTIONAL)</span>
           <input type="text" value={note} onChange={(e) => setNote(e.target.value)} placeholder="What did you practice?" maxLength={200} />
         </label>
+        <div className="session-day">
+          <DayField value={day} max={dayKey(now)} onChange={setDay} />
+        </div>
         <button type="button" className="btn-ghost session-save" onClick={save}>
           LOG SESSION
         </button>
@@ -231,6 +241,9 @@ function Sessions({ skill }: { skill: Skill }) {
           ))}
         </ul>
       )}
+      <Link to={{ name: 'history', id: skill.id }} className="btn-ghost btn-block">
+        FULL HISTORY · EDIT OR FIX LOGS
+      </Link>
     </section>
   );
 }

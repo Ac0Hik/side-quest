@@ -14,6 +14,8 @@ export interface MilestoneDraft {
   evidenceType: EvidenceType;
   criterion: string;
   target: number;
+  /** Count quests: start from the previous count quest's total. */
+  carry: boolean;
 }
 
 export interface LevelDraft {
@@ -33,6 +35,8 @@ export interface SkillDraft {
   state: SkillState;
   practice: PracticeUnit;
   unit: string;
+  /** null = the global setting, 0 = never flag. */
+  stall: number | null;
   levels: LevelDraft[];
 }
 
@@ -51,6 +55,7 @@ export function draftFromSkill(skill: Skill): SkillDraft {
     state: skill.state,
     practice: skill.practice,
     unit: skill.unit,
+    stall: skill.stall,
     levels: skill.levels.map((l) => ({
       id: l.id,
       key: l.id,
@@ -63,6 +68,7 @@ export function draftFromSkill(skill: Skill): SkillDraft {
         evidenceType: m.evidenceType,
         criterion: m.criterion,
         target: m.target,
+        carry: m.carry,
       })),
     })),
   };
@@ -104,13 +110,14 @@ export function diffSkill(
   const skillId = existing?.id ?? newId();
 
   if (!existing) {
-    out.push({ type: 'skill.create', p: { skillId, name, why, tags, state: draft.state, practice: draft.practice, unit } });
+    out.push({ type: 'skill.create', p: { skillId, name, why, tags, state: draft.state, practice: draft.practice, unit, stall: draft.stall } });
   } else {
     if (name !== existing.name) out.push({ type: 'skill.set', p: { skillId, field: 'name', value: name } });
     if (why !== existing.why) out.push({ type: 'skill.set', p: { skillId, field: 'why', value: why } });
     if (!sameTags(tags, existing.tags)) out.push({ type: 'skill.set', p: { skillId, field: 'tags', value: tags } });
     if (draft.practice !== existing.practice) out.push({ type: 'skill.set', p: { skillId, field: 'practice', value: draft.practice } });
     if (unit !== existing.unit) out.push({ type: 'skill.set', p: { skillId, field: 'unit', value: unit } });
+    if (draft.stall !== existing.stall) out.push({ type: 'skill.set', p: { skillId, field: 'stall', value: draft.stall } });
   }
 
   const oldLevels = new Map((existing?.levels ?? []).map((l) => [l.id, l]));
@@ -139,7 +146,7 @@ export function diffSkill(
       if (!oldM) {
         out.push({
           type: 'milestone.create',
-          p: { milestoneId: newId(), levelId, title, evidenceType: md.evidenceType, criterion, target: md.target, order: mi },
+          p: { milestoneId: newId(), levelId, title, evidenceType: md.evidenceType, criterion, target: md.target, order: mi, carry: md.carry },
         });
         return;
       }
@@ -154,6 +161,7 @@ export function diffSkill(
       }
       if (md.target !== oldM.target) out.push({ type: 'milestone.set', p: { milestoneId, field: 'target', value: md.target } });
       if (mi !== oldM.order) out.push({ type: 'milestone.set', p: { milestoneId, field: 'order', value: mi } });
+      if (md.carry !== oldM.carry) out.push({ type: 'milestone.set', p: { milestoneId, field: 'carry', value: md.carry } });
     });
     for (const m of old?.milestones ?? []) {
       if (!keptMs.has(m.id)) out.push({ type: 'milestone.delete', p: { milestoneId: m.id } });
@@ -181,17 +189,25 @@ export function evidenceLostBy(existing: Skill | null, draft: SkillDraft): numbe
   return lost;
 }
 
-/** How many open quests `draft` would clear on save, by lowering a count target or switching to count. */
+/**
+ * How many open quests `draft` would clear on save: a lower count target, a
+ * switch to count, or a carrying quest whose starting point moved up.
+ */
 export function questsClearedBy(existing: Skill | null, draft: SkillDraft): number {
   if (!existing) return 0;
   const old = new Map(existing.levels.flatMap((l) => l.milestones).map((m) => [m.id, m]));
+  let previous: number | null = null;
   let cleared = 0;
+  // The draft lists quests in ladder order, so carrying works as it will after saving.
   for (const md of draft.levels.flatMap((l) => l.milestones)) {
+    if (md.evidenceType !== 'count') continue;
     const m = md.id ? old.get(md.id) : undefined;
-    if (!m || m.done || md.evidenceType !== 'count') continue;
-    // Only a changed type or target is saved, and only a saved change can clear.
-    const changed = md.evidenceType !== m.evidenceType || md.target !== m.target;
-    if (changed && m.logged >= md.target) cleared += 1;
+    const logged: number = (m?.own ?? 0) + (md.carry && previous !== null ? previous : 0);
+    previous = logged;
+    if (m?.done) continue;
+    // Only a change can clear a quest: a reopened quest at 10/10 stays open until something moves.
+    const changed = !m || logged !== m.logged || md.evidenceType !== m.evidenceType || md.target !== m.target;
+    if (changed && logged >= md.target) cleared += 1;
   }
   return cleared;
 }

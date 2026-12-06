@@ -67,3 +67,24 @@ export function safeUrl(link: string): string | null {
     return null;
   }
 }
+
+const pad = (n: number): string => String(n).padStart(2, '0');
+
+/** Local calendar day as "YYYY-MM-DD", the format of a date input. */
+export function dayKey(ts: number): string {
+  const d = new Date(ts);
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+/**
+ * When a log dated `day` happened. Today means right now (no backdate);
+ * an earlier day means noon on it. Future days and bad input give null.
+ */
+export function dayToAt(day: string, now: number): { at?: number } | null {
+  if (day === dayKey(now)) return {};
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day);
+  if (!m) return null;
+  const at = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 12).getTime();
+  if (!Number.isFinite(at) || dayKey(at) !== day || at > now) return null;
+  return { at };
+}

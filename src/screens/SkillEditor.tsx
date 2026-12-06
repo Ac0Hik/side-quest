@@ -12,7 +12,7 @@ import {
   type SkillDraft,
 } from '../core/actions';
 import { plural } from '../core/format';
-import { COUNT_MAX, RATING_MAX, RATING_MIN, UNIT_MAX } from '../core/reducer';
+import { COUNT_MAX, RATING_MAX, RATING_MIN, STALL_MAX, STALL_MIN, UNIT_MAX } from '../core/reducer';
 import { activeSkills } from '../core/selectors';
 import type { EvidenceType, PracticeUnit, Skill } from '../core/types';
 import { newId } from '../store/db';
@@ -25,6 +25,11 @@ const EVIDENCE_OPTIONS: { value: EvidenceType; label: string }[] = [
   { value: 'output', label: 'OUTPUT' },
   { value: 'rating', label: 'SELF-RATING' },
   { value: 'count', label: 'COUNT' },
+];
+
+const CARRY_OPTIONS: { value: 'zero' | 'carry'; label: string }[] = [
+  { value: 'zero', label: 'START FROM 0' },
+  { value: 'carry', label: 'CONTINUE' },
 ];
 
 const PRACTICE_OPTIONS: { value: PracticeUnit; label: string }[] = [
@@ -44,7 +49,7 @@ const CRITERION_HINT: Record<EvidenceType, string> = {
   count: 'A full game, start to finish',
 };
 
-const blankMilestone = (): MilestoneDraft => ({ key: newId(), title: '', evidenceType: 'output', criterion: '', target: DEFAULT_TARGET });
+const blankMilestone = (): MilestoneDraft => ({ key: newId(), title: '', evidenceType: 'output', criterion: '', target: DEFAULT_TARGET, carry: false });
 const blankLevel = (name = ''): LevelDraft => ({ key: newId(), name, description: '', milestones: [] });
 
 function move<T>(list: T[], from: number, to: number): T[] {
@@ -59,6 +64,7 @@ function MilestoneEditor({
   m,
   index,
   count,
+  afterCount,
   onChange,
   onMove,
   onRemove,
@@ -66,6 +72,8 @@ function MilestoneEditor({
   m: MilestoneDraft;
   index: number;
   count: number;
+  /** A count quest sits above this one on the ladder, so it can carry on from it. */
+  afterCount: boolean;
   onChange: (m: MilestoneDraft) => void;
   onMove: (dir: -1 | 1) => void;
   onRemove: () => void;
@@ -128,6 +136,20 @@ function MilestoneEditor({
           />
         </label>
       )}
+      {m.evidenceType === 'count' && (
+        <div className="stack-sm">
+          <span className="mono-label">COUNT STARTS FROM</span>
+          <Segmented
+            label={`Count for quest ${n} starts from`}
+            value={m.carry ? 'carry' : 'zero'}
+            options={CARRY_OPTIONS}
+            onChange={(v) => onChange({ ...m, carry: v === 'carry' })}
+          />
+          {m.carry && (
+            <p className="mono-note">{afterCount ? 'PICKS UP THE TOTAL OF THE COUNT QUEST ABOVE IT' : 'NO COUNT QUEST ABOVE THIS ONE YET, SO IT STARTS FROM 0'}</p>
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -136,7 +158,7 @@ function Editor({ existing, initialState }: { existing: Skill | null; initialSta
   const { state, dispatch } = useStore();
   const flash = useToast();
   const [draft, setDraft] = useState<SkillDraft>(() =>
-    existing ? draftFromSkill(existing) : { name: '', why: '', tags: '', state: initialState, practice: 'time', unit: '', levels: [] },
+    existing ? draftFromSkill(existing) : { name: '', why: '', tags: '', state: initialState, practice: 'time', unit: '', stall: null, levels: [] },
   );
   // Set once the user has seen the warnings about removed entries or quests this save clears.
   const [confirmLoss, setConfirmLoss] = useState(false);
@@ -189,6 +211,15 @@ function Editor({ existing, initialState }: { existing: Skill | null; initialSta
 
   const lostCount = evidenceLostBy(existing, draft);
   const clearCount = questsClearedBy(existing, draft);
+  // For each quest, in ladder order: is there a count quest above it?
+  const afterCount = new Map<string, boolean>();
+  let seenCount = false;
+  for (const m of draft.levels.flatMap((l) => l.milestones)) {
+    afterCount.set(m.key, seenCount);
+    if (m.evidenceType === 'count') seenCount = true;
+  }
+  const globalStall = state.settings.stallDays;
+  const stallMode = draft.stall === null ? 'default' : draft.stall === 0 ? 'never' : 'custom';
 
   return (
     <div className="stack narrow">
@@ -219,6 +250,33 @@ function Editor({ existing, initialState }: { existing: Skill | null; initialSta
         )}
         {existing && existing.practice === 'time' && draft.practice === 'count' && (
           <p className="mono-note">PAST TIMED SESSIONS COUNT AS 1 EACH. NOTHING LOGGED IS CHANGED.</p>
+        )}
+      </div>
+
+      <div className="stack-sm">
+        <SectionLabel>FLAG AS STALLED AFTER</SectionLabel>
+        <Segmented
+          label="Flag as stalled after"
+          value={stallMode}
+          options={[
+            { value: 'default', label: `DEFAULT · ${globalStall}D` },
+            { value: 'custom', label: 'CUSTOM' },
+            { value: 'never', label: 'NEVER' },
+          ]}
+          onChange={(mode) => update({ stall: mode === 'default' ? null : mode === 'never' ? 0 : (draft.stall || globalStall) })}
+        />
+        {stallMode === 'custom' && (
+          <div className="setting-row bare">
+            <span>Days without progress</span>
+            <Stepper
+              label="days before this skill is flagged"
+              value={draft.stall!}
+              min={STALL_MIN}
+              max={STALL_MAX}
+              display={plural(draft.stall!, 'day')}
+              onChange={(stall) => update({ stall })}
+            />
+          </div>
         )}
       </div>
 
@@ -288,6 +346,7 @@ function Editor({ existing, initialState }: { existing: Skill | null; initialSta
               m={m}
               index={mi}
               count={l.milestones.length}
+              afterCount={afterCount.get(m.key) ?? false}
               onChange={(next) => setLevel(li, { ...l, milestones: l.milestones.map((x, j) => (j === mi ? next : x)) })}
               onMove={(dir) => setLevel(li, { ...l, milestones: move(l.milestones, mi, mi + dir) })}
               onRemove={() => setLevel(li, { ...l, milestones: l.milestones.filter((_, j) => j !== mi) })}

@@ -17,12 +17,13 @@ describe('skill editor diff', () => {
         state: 'active',
         practice: 'time',
         unit: '',
+        stall: null,
         levels: [
           {
             key: 'a',
             name: 'Basics',
             description: '',
-            milestones: [{ key: 'b', title: 'Build a CLI', evidenceType: 'output', criterion: 'Link the repo', target: 7 }],
+            milestones: [{ key: 'b', title: 'Build a CLI', evidenceType: 'output', criterion: 'Link the repo', target: 7, carry: false }],
           },
         ],
       },
@@ -58,7 +59,7 @@ describe('skill editor diff', () => {
     const draft = draftFromSkill(skill);
     draft.levels.reverse();
     draft.levels[1].milestones.shift();
-    draft.levels[1].milestones.push({ key: 'n', title: 'New quest', evidenceType: 'rating', criterion: 'x', target: 6 });
+    draft.levels[1].milestones.push({ key: 'n', title: 'New quest', evidenceType: 'rating', criterion: 'x', target: 6, carry: false });
     d.do(...diffSkill(skill, draft, nextId).drafts);
     const after = d.state.skills[0];
     expect(after.levels.map((l) => l.name)).toEqual(['Conversational', 'Beginner']);

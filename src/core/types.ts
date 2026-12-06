@@ -8,9 +8,9 @@ export type PracticeUnit = 'time' | 'count';
 
 export const SKILL_STATES: readonly SkillState[] = ['wishlist', 'active', 'paused', 'mastered', 'dropped'];
 
-export type SkillField = 'name' | 'why' | 'tags' | 'state' | 'practice' | 'unit';
+export type SkillField = 'name' | 'why' | 'tags' | 'state' | 'practice' | 'unit' | 'stall';
 export type LevelField = 'name' | 'description' | 'order';
-export type MilestoneField = 'title' | 'evidenceType' | 'criterion' | 'target' | 'order';
+export type MilestoneField = 'title' | 'evidenceType' | 'criterion' | 'target' | 'order' | 'carry';
 export type SettingKey = 'activeCap' | 'stallDays';
 
 export interface Payloads {
@@ -23,6 +23,8 @@ export interface Payloads {
     state: SkillState;
     practice?: PracticeUnit;
     unit?: string;
+    /** See `Skill.stall`. */
+    stall?: number | null;
   };
   'skill.set': { skillId: string; field: SkillField; value: unknown };
   'skill.delete': { skillId: string };
@@ -41,23 +43,39 @@ export interface Payloads {
     criterion: string;
     target: number;
     order: number;
+    /** Count quests only: start from the previous count quest's total. Older events leave it out. */
+    carry?: boolean;
   };
   'milestone.set': { milestoneId: string; field: MilestoneField; value: unknown };
   'milestone.delete': { milestoneId: string };
   'milestone.restore': { milestoneId: string };
   /**
    * Self-rating evidence. `target` is the target the rating was judged against.
-   * Every quest log may carry `minutes`, which counts as practice time.
+   * Every quest log may carry `minutes`, which counts as practice time, and
+   * `at`, when it happened if that was before it was logged.
    */
-  'milestone.rate': { milestoneId: string; rating: number; target: number; minutes?: number };
+  'milestone.rate': { milestoneId: string; rating: number; target: number; minutes?: number; at?: number };
   /** Output evidence. */
-  'milestone.complete': { milestoneId: string; link: string; note: string; minutes?: number };
+  'milestone.complete': { milestoneId: string; link: string; note: string; minutes?: number; at?: number };
   /** Count evidence: adds `amount` toward the quest's target. */
-  'milestone.count': { milestoneId: string; amount: number; note: string; minutes?: number };
+  'milestone.count': { milestoneId: string; amount: number; note: string; minutes?: number; at?: number };
+  /** Correct a quest log. Only the fields given change; `minutes: null` removes the time. */
+  'evidence.edit': {
+    evidenceId: string;
+    rating?: number;
+    amount?: number;
+    link?: string;
+    note?: string;
+    minutes?: number | null;
+    at?: number;
+  };
+  'evidence.delete': { evidenceId: string };
   'milestone.reopen': { milestoneId: string };
-  'session.log': { sessionId: string; skillId: string; minutes: number; note: string };
+  'session.log': { sessionId: string; skillId: string; minutes: number; note: string; at?: number };
   /** Practice on a count skill, in the skill's unit. */
-  'session.count': { sessionId: string; skillId: string; amount: number; note: string };
+  'session.count': { sessionId: string; skillId: string; amount: number; note: string; at?: number };
+  /** Correct a practice log: `minutes` for timed ones, `amount` for counted ones. */
+  'session.edit': { sessionId: string; minutes?: number; amount?: number; note?: string; at?: number };
   'session.delete': { sessionId: string };
   'setting.set': { key: SettingKey; value: number };
 }
@@ -88,6 +106,7 @@ export type EventDraft = { [T in EventType]: { type: T; p: Payloads[T] } }[Event
 export interface Evidence {
   id: string;
   type: EvidenceType;
+  /** When it happened: the log time, or the earlier date it was backdated to. */
   ts: number;
   device: string;
   rating?: number;
@@ -113,8 +132,12 @@ export interface Milestone {
   criterion: string;
   target: number;
   order: number;
+  /** Count quests: start from the previous count quest's total instead of 0. */
+  carry: boolean;
   evidence: Evidence[];
-  /** Running count toward `target`: a count log adds its amount, any other log adds 1. */
+  /** This quest's own logs: a count log adds its amount, any other log adds 1. */
+  own: number;
+  /** Progress toward `target`: `own`, plus the previous count quest's total when carrying. */
   logged: number;
   done: boolean;
   doneAt: number | null;
@@ -154,6 +177,8 @@ export interface Skill {
   practice: PracticeUnit;
   /** What a count skill counts ("games", "pages"). Kept when switching back to time. */
   unit: string;
+  /** Days without progress before this skill is flagged: null = the global setting, 0 = never. */
+  stall: number | null;
   levels: Level[];
   sessions: Session[];
 }

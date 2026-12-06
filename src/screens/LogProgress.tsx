@@ -1,10 +1,10 @@
 import { useState } from 'react';
-import { safeUrl } from '../core/format';
+import { dayKey, dayToAt, safeUrl } from '../core/format';
 import { COUNT_MAX, MINUTES_MAX, RATING_MAX, RATING_MIN } from '../core/reducer';
 import { findMilestone, progress } from '../core/selectors';
 import type { EventDraft } from '../core/types';
 import { useStore } from '../store/store';
-import { BackLink, Empty } from '../ui/bits';
+import { BackLink, DayField, Empty } from '../ui/bits';
 import { navigate } from '../ui/router';
 import { useToast } from '../ui/toast';
 
@@ -19,13 +19,14 @@ function tidyLink(raw: string): string {
 }
 
 export function LogProgress({ id }: { id: string }) {
-  const { state, dispatch } = useStore();
+  const { state, dispatch, now } = useStore();
   const flash = useToast();
   const [rating, setRating] = useState<number | null>(null);
   const [link, setLink] = useState('');
   const [note, setNote] = useState('');
   const [amount, setAmount] = useState('1');
   const [minutes, setMinutes] = useState('');
+  const [day, setDay] = useState(() => dayKey(now));
   const [saving, setSaving] = useState(false);
 
   const found = findMilestone(state, id);
@@ -46,6 +47,11 @@ export function LogProgress({ id }: { id: string }) {
 
   const save = (): void => {
     if (saving) return;
+    const when = dayToAt(day, Date.now());
+    if (!when) {
+      flash('Pick today or an earlier day');
+      return;
+    }
     let mins: number | undefined;
     if (askTime && minutes.trim()) {
       mins = Number(minutes);
@@ -55,7 +61,7 @@ export function LogProgress({ id }: { id: string }) {
       }
       mins = Math.round(mins);
     }
-    const time = mins === undefined ? {} : { minutes: mins };
+    const time = { ...(mins === undefined ? {} : { minutes: mins }), ...when };
     let draft: EventDraft;
     let cleared: boolean;
     let n = 0;
@@ -183,6 +189,8 @@ export function LogProgress({ id }: { id: string }) {
           <p className="mono-note">A LINK OR A NOTE COUNTS AS PROOF</p>
         </div>
       )}
+
+      <DayField value={day} max={dayKey(now)} onChange={setDay} />
 
       {askTime && (
         <label className="field">

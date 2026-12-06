@@ -90,6 +90,7 @@ interface RSkill {
   state: Register<SkillState>;
   practice: Register<PracticeUnit>;
   unit: Register<string>;
+  stall: Register<number | null>;
   deletedBy: AppEvent | null;
   keptAt: number | null;
 }
@@ -103,14 +104,21 @@ interface RLevel {
   deletedBy: AppEvent | null;
 }
 
-/**
- * Everything that can change whether a quest is cleared, in replay order.
- * `config` is a snapshot of type and target after either one changed.
- */
-type MilestoneLogItem =
-  | { kind: 'evidence'; evidence: Evidence; src: AppEvent }
-  | { kind: 'reopen' }
-  | { kind: 'config'; ts: number; evidenceType: EvidenceType; target: number };
+/** One quest log. `e` is replaced, never mutated, when the log is corrected. */
+interface REvidence {
+  e: Evidence;
+  m: RMilestone;
+  src: AppEvent;
+  deleted: boolean;
+  /** Which reopen-separated stretch of the quest it was logged in. */
+  epoch: number;
+}
+
+/** The bar a quest cleared against, kept so a later correction can be judged by it. */
+interface Bar {
+  type: EvidenceType;
+  target: number;
+}
 
 interface RMilestone {
   id: string;
@@ -120,8 +128,17 @@ interface RMilestone {
   criterion: Register<string>;
   target: Register<number>;
   order: Register<number>;
+  carry: Register<boolean>;
   deletedBy: AppEvent | null;
-  log: MilestoneLogItem[];
+  evidence: REvidence[];
+  epoch: number;
+  done: boolean;
+  doneAt: number | null;
+  bar: Bar | null;
+  /** Progress, type and target as of the last settle, to tell what an event changed. */
+  seen: { logged: number; type: EvidenceType; target: number } | null;
+  own: number;
+  logged: number;
 }
 
 interface RSession extends Session {
@@ -144,6 +161,10 @@ const isRating = (v: unknown): v is number => isIntIn(v, RATING_MIN, RATING_MAX)
 /** Optional practice minutes on a quest log; anything invalid is dropped, not the whole log. */
 const withMinutes = (v: unknown): { minutes?: number } =>
   isNum(v) && v > 0 && v <= MINUTES_MAX ? { minutes: Math.round(v) } : {};
+const isMinutes = (v: unknown): v is number => isNum(v) && v > 0 && v <= MINUTES_MAX;
+/** A backdated time: never after the event that records it. */
+const isAt = (v: unknown, ev: AppEvent): v is number => isNum(v) && v >= 0 && v <= ev.ts;
+const isStall = (v: unknown): v is number | null => v === null || isIntIn(v, 0, STALL_MAX);
 
 export function normalizeTags(v: unknown): string[] | null {
   if (!Array.isArray(v) || !v.every(isStr)) return null;
@@ -175,6 +196,8 @@ const FIELD_LABELS: Record<string, string> = {
   state: 'State',
   practice: 'Practice measured in',
   unit: 'Practice unit',
+  stall: 'Flag this skill as stalled after',
+  carry: 'Count starts from',
   description: 'Description',
   title: 'Title',
   evidenceType: 'Evidence type',
@@ -194,8 +217,92 @@ export function replay(events: readonly AppEvent[]): AppState {
   const milestones = new Map<string, RMilestone>();
   const sessions = new Map<string, RSession>();
   const settings: Partial<Record<SettingKey, Register<number>>> = {};
+  const levelsOfSkill = new Map<string, RLevel[]>();
+  const milestonesOfLevel = new Map<string, RMilestone[]>();
+  const evidenceById = new Map<string, REvidence>();
 
   const ordered = [...events].sort(compareEvents);
+
+  const skillOf = (m: RMilestone): string => levels.get(m.levelId)!.skillId;
+
+  /** Work out every quest's progress in one skill, walking the ladder top to bottom. */
+  const computeProgress = (skillId: string): void => {
+    for (const l of levelsOfSkill.get(skillId) ?? []) {
+      for (const m of milestonesOfLevel.get(l.id) ?? []) {
+        m.own = 0;
+        for (const r of m.evidence) if (!r.deleted) m.own += r.e.type === 'count' ? r.e.amount! : 1;
+        m.logged = m.own;
+      }
+    }
+    // Carrying quests start from the nearest count quest above them, even in an earlier level.
+    const ladder = (levelsOfSkill.get(skillId) ?? [])
+      .filter((l) => !l.deletedBy)
+      .sort((a, b) => byOrder({ order: a.order.value, id: a.id }, { order: b.order.value, id: b.id }));
+    let previous: number | null = null;
+    for (const l of ladder) {
+      const ms = (milestonesOfLevel.get(l.id) ?? [])
+        .filter((m) => !m.deletedBy)
+        .sort((a, b) => byOrder({ order: a.order.value, id: a.id }, { order: b.order.value, id: b.id }));
+      for (const m of ms) {
+        if (m.evidenceType.value !== 'count') continue;
+        if (m.carry.value && previous !== null) m.logged += previous;
+        previous = m.logged;
+      }
+    }
+  };
+
+  /** Still meets the bar it cleared against, counting only logs since its last reopen. */
+  const meetsBar = (m: RMilestone, bar: Bar): boolean =>
+    bar.type === 'count'
+      ? m.logged >= bar.target
+      : m.evidence.some((r) => !r.deleted && r.epoch === m.epoch && r.e.type !== 'count' && r.e.cleared);
+
+  /**
+   * Update which quests in a skill are cleared after an event.
+   * - Quests clear when a log meets the bar, or when a count quest's progress
+   *   or target changes and it now reaches the target.
+   * - Only a reopen or a correction (`fix`) takes a cleared quest back to
+   *   open. A correction reopens it if it no longer meets the bar it cleared
+   *   against, so a mistake never keeps a quest cleared. Raising a target,
+   *   changing a type or reordering never reopens anything.
+   * `fresh` is the log the event added or corrected, if any.
+   */
+  const settle = (skillId: string, ev: AppEvent, fix: boolean, fresh: REvidence | null): void => {
+    computeProgress(skillId);
+    for (const l of levelsOfSkill.get(skillId) ?? []) {
+      for (const m of milestonesOfLevel.get(l.id) ?? []) {
+        const type = m.evidenceType.value;
+        const target = m.target.value;
+        const changed = !m.seen || m.seen.logged !== m.logged || m.seen.type !== type || m.seen.target !== target;
+        m.seen = { logged: m.logged, type, target };
+        if (m.deletedBy) continue;
+        if (m.done) {
+          if (fix && !meetsBar(m, m.bar!)) {
+            m.done = false;
+            m.doneAt = null;
+            m.bar = null;
+          }
+          continue;
+        }
+        const own = fresh && !fresh.deleted && fresh.m === m ? fresh : null;
+        let clears: boolean;
+        if (type === 'count') clears = changed && m.logged >= target;
+        else clears = own !== null && own.epoch === m.epoch && own.e.type !== 'count' && own.e.cleared;
+        if (!clears) continue;
+        m.done = true;
+        m.doneAt = own ? own.e.ts : ev.ts;
+        m.bar = { type, target };
+        if (own && own.e.type === 'count') own.e = { ...own.e, cleared: true };
+      }
+    }
+  };
+
+  const addEvidence = (m: RMilestone, ev: AppEvent, e: Evidence): void => {
+    const r: REvidence = { e, m, src: ev, deleted: false, epoch: m.epoch };
+    m.evidence.push(r);
+    evidenceById.set(e.id, r);
+    settle(skillOf(m), ev, false, r);
+  };
 
   for (const ev of ordered) {
     // Payloads come from disk or an imported file, so nothing is trusted here.
@@ -216,6 +323,7 @@ export function replay(events: readonly AppEvent[]): AppState {
           state: reg(ev, p.state),
           practice: reg(ev, isPractice(p.practice) ? p.practice : 'time'),
           unit: reg(ev, isUnit(p.unit) ? p.unit.trim() : ''),
+          stall: reg(ev, isStall(p.stall) ? p.stall : null),
           deletedBy: null,
           keptAt: null,
         });
@@ -232,6 +340,7 @@ export function replay(events: readonly AppEvent[]): AppState {
         } else if (p.field === 'state' && isState(p.value)) s.state.set(ev, p.value);
         else if (p.field === 'practice' && isPractice(p.value)) s.practice.set(ev, p.value);
         else if (p.field === 'unit' && isUnit(p.value)) s.unit.set(ev, p.value.trim());
+        else if (p.field === 'stall' && isStall(p.value)) s.stall.set(ev, p.value);
         break;
       }
       case 'skill.delete': {
@@ -253,14 +362,18 @@ export function replay(events: readonly AppEvent[]): AppState {
         if (!isId(p.levelId) || levels.has(p.levelId)) break;
         if (!isId(p.skillId) || !skills.has(p.skillId)) break;
         if (!isName(p.name) || !isStr(p.description) || !isNum(p.order)) break;
-        levels.set(p.levelId, {
+        const l: RLevel = {
           id: p.levelId,
           skillId: p.skillId,
           name: reg(ev, p.name.trim()),
           description: reg(ev, p.description),
           order: reg(ev, p.order),
           deletedBy: null,
-        });
+        };
+        levels.set(l.id, l);
+        const list = levelsOfSkill.get(l.skillId);
+        if (list) list.push(l);
+        else levelsOfSkill.set(l.skillId, [l]);
         break;
       }
       case 'level.set': {
@@ -268,17 +381,24 @@ export function replay(events: readonly AppEvent[]): AppState {
         if (!l) break;
         if (p.field === 'name' && isName(p.value)) l.name.set(ev, p.value.trim());
         else if (p.field === 'description' && isStr(p.value)) l.description.set(ev, p.value);
-        else if (p.field === 'order' && isNum(p.value)) l.order.set(ev, p.value);
+        else if (p.field === 'order' && isNum(p.value)) {
+          l.order.set(ev, p.value);
+          settle(l.skillId, ev, false, null);
+        }
         break;
       }
       case 'level.delete': {
         const l = isId(p.levelId) ? levels.get(p.levelId) : undefined;
-        if (l) l.deletedBy = ev;
+        if (!l) break;
+        l.deletedBy = ev;
+        settle(l.skillId, ev, false, null);
         break;
       }
       case 'level.restore': {
         const l = isId(p.levelId) ? levels.get(p.levelId) : undefined;
-        if (l) l.deletedBy = null;
+        if (!l) break;
+        l.deletedBy = null;
+        settle(l.skillId, ev, false, null);
         break;
       }
       case 'milestone.create': {
@@ -286,7 +406,7 @@ export function replay(events: readonly AppEvent[]): AppState {
         if (!isId(p.levelId) || !levels.has(p.levelId)) break;
         if (!isName(p.title) || !isEvidenceType(p.evidenceType) || !isStr(p.criterion)) break;
         if (!isTarget(p.target) || !isNum(p.order)) break;
-        milestones.set(p.milestoneId, {
+        const m: RMilestone = {
           id: p.milestoneId,
           levelId: p.levelId,
           title: reg(ev, p.title.trim()),
@@ -294,9 +414,22 @@ export function replay(events: readonly AppEvent[]): AppState {
           criterion: reg(ev, p.criterion),
           target: reg(ev, p.target),
           order: reg(ev, p.order),
+          carry: reg(ev, p.carry === true),
           deletedBy: null,
-          log: [{ kind: 'config', ts: ev.ts, evidenceType: p.evidenceType, target: p.target }],
-        });
+          evidence: [],
+          epoch: 0,
+          done: false,
+          doneAt: null,
+          bar: null,
+          seen: null,
+          own: 0,
+          logged: 0,
+        };
+        milestones.set(m.id, m);
+        const list = milestonesOfLevel.get(m.levelId);
+        if (list) list.push(m);
+        else milestonesOfLevel.set(m.levelId, [m]);
+        settle(skillOf(m), ev, false, null);
         break;
       }
       case 'milestone.set': {
@@ -307,37 +440,37 @@ export function replay(events: readonly AppEvent[]): AppState {
         else if (p.field === 'criterion' && isStr(p.value)) m.criterion.set(ev, p.value);
         else if (p.field === 'target' && isTarget(p.value)) m.target.set(ev, p.value);
         else if (p.field === 'order' && isNum(p.value)) m.order.set(ev, p.value);
-        if (p.field === 'evidenceType' || p.field === 'target') {
-          m.log.push({ kind: 'config', ts: ev.ts, evidenceType: m.evidenceType.value, target: m.target.value });
-        }
+        else if (p.field === 'carry' && typeof p.value === 'boolean') m.carry.set(ev, p.value);
+        else break;
+        if (p.field !== 'title' && p.field !== 'criterion') settle(skillOf(m), ev, false, null);
         break;
       }
       case 'milestone.delete': {
         const m = isId(p.milestoneId) ? milestones.get(p.milestoneId) : undefined;
-        if (m) m.deletedBy = ev;
+        if (!m) break;
+        m.deletedBy = ev;
+        settle(skillOf(m), ev, false, null);
         break;
       }
       case 'milestone.restore': {
         const m = isId(p.milestoneId) ? milestones.get(p.milestoneId) : undefined;
-        if (m) m.deletedBy = null;
+        if (!m) break;
+        m.deletedBy = null;
+        settle(skillOf(m), ev, false, null);
         break;
       }
       case 'milestone.rate': {
         const m = isId(p.milestoneId) ? milestones.get(p.milestoneId) : undefined;
         if (!m || !isRating(p.rating) || !isRating(p.target)) break;
-        m.log.push({
-          kind: 'evidence',
-          src: ev,
-          evidence: {
-            id: ev.id,
-            type: 'rating',
-            ts: ev.ts,
-            device: ev.device,
-            rating: p.rating,
-            target: p.target,
-            ...withMinutes(p.minutes),
-            cleared: p.rating >= p.target,
-          },
+        addEvidence(m, ev, {
+          id: ev.id,
+          type: 'rating',
+          ts: isAt(p.at, ev) ? p.at : ev.ts,
+          device: ev.device,
+          rating: p.rating,
+          target: p.target,
+          ...withMinutes(p.minutes),
+          cleared: p.rating >= p.target,
         });
         break;
       }
@@ -345,45 +478,84 @@ export function replay(events: readonly AppEvent[]): AppState {
         const m = isId(p.milestoneId) ? milestones.get(p.milestoneId) : undefined;
         if (!m || !isStr(p.link) || !isStr(p.note)) break;
         if (!p.link.trim() && !p.note.trim()) break;
-        m.log.push({
-          kind: 'evidence',
-          src: ev,
-          evidence: {
-            id: ev.id,
-            type: 'output',
-            ts: ev.ts,
-            device: ev.device,
-            link: p.link.trim(),
-            note: p.note.trim(),
-            ...withMinutes(p.minutes),
-            cleared: true,
-          },
+        addEvidence(m, ev, {
+          id: ev.id,
+          type: 'output',
+          ts: isAt(p.at, ev) ? p.at : ev.ts,
+          device: ev.device,
+          link: p.link.trim(),
+          note: p.note.trim(),
+          ...withMinutes(p.minutes),
+          cleared: true,
         });
         break;
       }
       case 'milestone.count': {
         const m = isId(p.milestoneId) ? milestones.get(p.milestoneId) : undefined;
         if (!m || !isIntIn(p.amount, 1, COUNT_MAX) || !isStr(p.note)) break;
-        m.log.push({
-          kind: 'evidence',
-          src: ev,
-          evidence: {
-            id: ev.id,
-            type: 'count',
-            ts: ev.ts,
-            device: ev.device,
-            amount: p.amount,
-            note: p.note.trim(),
-            ...withMinutes(p.minutes),
-            // Set below, once the running count is known.
-            cleared: false,
-          },
+        addEvidence(m, ev, {
+          id: ev.id,
+          type: 'count',
+          ts: isAt(p.at, ev) ? p.at : ev.ts,
+          device: ev.device,
+          amount: p.amount,
+          note: p.note.trim(),
+          ...withMinutes(p.minutes),
+          // Set when this log is the one that takes the quest to its target.
+          cleared: false,
         });
         break;
       }
       case 'milestone.reopen': {
         const m = isId(p.milestoneId) ? milestones.get(p.milestoneId) : undefined;
-        if (m) m.log.push({ kind: 'reopen' });
+        if (!m) break;
+        m.done = false;
+        m.doneAt = null;
+        m.bar = null;
+        m.epoch += 1;
+        break;
+      }
+      case 'evidence.edit': {
+        const r = isId(p.evidenceId) ? evidenceById.get(p.evidenceId) : undefined;
+        if (!r || r.deleted) break;
+        const next: Evidence = { ...r.e };
+        // Any invalid field rejects the whole correction.
+        if (p.rating !== undefined) {
+          if (next.type !== 'rating' || !isRating(p.rating)) break;
+          next.rating = p.rating;
+          next.cleared = p.rating >= next.target!;
+        }
+        if (p.amount !== undefined) {
+          if (next.type !== 'count' || !isIntIn(p.amount, 1, COUNT_MAX)) break;
+          next.amount = p.amount;
+        }
+        if (p.link !== undefined) {
+          if (next.type !== 'output' || !isStr(p.link)) break;
+          next.link = p.link.trim();
+        }
+        if (p.note !== undefined) {
+          if (next.type === 'rating' || !isStr(p.note)) break;
+          next.note = p.note.trim();
+        }
+        if (p.minutes === null) delete next.minutes;
+        else if (p.minutes !== undefined) {
+          if (!isMinutes(p.minutes)) break;
+          next.minutes = Math.round(p.minutes);
+        }
+        if (p.at !== undefined) {
+          if (!isAt(p.at, ev)) break;
+          next.ts = p.at;
+        }
+        if (next.type === 'output' && !next.link && !next.note) break;
+        r.e = next;
+        settle(skillOf(r.m), ev, true, r);
+        break;
+      }
+      case 'evidence.delete': {
+        const r = isId(p.evidenceId) ? evidenceById.get(p.evidenceId) : undefined;
+        if (!r || r.deleted) break;
+        r.deleted = true;
+        settle(skillOf(r.m), ev, true, null);
         break;
       }
       case 'session.log': {
@@ -393,7 +565,7 @@ export function replay(events: readonly AppEvent[]): AppState {
         sessions.set(p.sessionId, {
           id: p.sessionId,
           skillId: p.skillId,
-          ts: ev.ts,
+          ts: isAt(p.at, ev) ? p.at : ev.ts,
           minutes: p.minutes,
           amount: null,
           note: p.note,
@@ -408,12 +580,35 @@ export function replay(events: readonly AppEvent[]): AppState {
         sessions.set(p.sessionId, {
           id: p.sessionId,
           skillId: p.skillId,
-          ts: ev.ts,
+          ts: isAt(p.at, ev) ? p.at : ev.ts,
           minutes: 0,
           amount: p.amount,
           note: p.note,
           deleted: false,
         });
+        break;
+      }
+      case 'session.edit': {
+        const s = isId(p.sessionId) ? sessions.get(p.sessionId) : undefined;
+        if (!s || s.deleted) break;
+        const next = { ...s };
+        if (p.minutes !== undefined) {
+          if (s.amount !== null || !isMinutes(p.minutes)) break;
+          next.minutes = Math.round(p.minutes);
+        }
+        if (p.amount !== undefined) {
+          if (s.amount === null || !isIntIn(p.amount, 1, COUNT_MAX)) break;
+          next.amount = p.amount;
+        }
+        if (p.note !== undefined) {
+          if (!isStr(p.note)) break;
+          next.note = p.note.trim();
+        }
+        if (p.at !== undefined) {
+          if (!isAt(p.at, ev)) break;
+          next.ts = p.at;
+        }
+        sessions.set(s.id, next);
         break;
       }
       case 'session.delete': {
@@ -443,39 +638,11 @@ export function replay(events: readonly AppEvent[]): AppState {
   const milestonesByLevel = new Map<string, Milestone[]>();
   for (const m of milestones.values()) {
     if (m.deletedBy) continue;
-    // Walk the quest's history with the type and target it had at each point.
-    // Only a reopen takes a cleared quest back to open: changing its type or
-    // raising its target never does.
-    let done = false;
-    let doneAt: number | null = null;
-    let logged = 0;
-    let type: EvidenceType = m.evidenceType.value;
-    let target = m.target.value;
-    const evidence: Evidence[] = [];
-    for (const item of m.log) {
-      if (item.kind === 'reopen') {
-        done = false;
-        doneAt = null;
-      } else if (item.kind === 'config') {
-        type = item.evidenceType;
-        target = item.target;
-        // Lowering the target, or turning an open quest into a count quest, can clear it.
-        if (!done && type === 'count' && logged >= target) {
-          done = true;
-          doneAt = item.ts;
-        }
-      } else {
-        let e = item.evidence;
-        logged += e.type === 'count' ? e.amount! : 1;
-        const clears = type === 'count' ? logged >= target : e.cleared;
-        if (e.type === 'count') e = { ...e, cleared: clears && !done };
-        evidence.push(e);
-        if (clears && !done) {
-          done = true;
-          doneAt = e.ts;
-        }
-      }
-    }
+    // Shown oldest first by when it happened, so backdated logs fall into place.
+    const evidence = m.evidence
+      .filter((r) => !r.deleted)
+      .map((r) => r.e)
+      .sort((a, b) => a.ts - b.ts);
     const built: Milestone = {
       id: m.id,
       levelId: m.levelId,
@@ -484,10 +651,12 @@ export function replay(events: readonly AppEvent[]): AppState {
       criterion: m.criterion.value,
       target: m.target.value,
       order: m.order.value,
+      carry: m.carry.value,
       evidence,
-      logged,
-      done,
-      doneAt,
+      own: m.own,
+      logged: m.logged,
+      done: m.done,
+      doneAt: m.doneAt,
     };
     const list = milestonesByLevel.get(m.levelId);
     if (list) list.push(built);
@@ -533,6 +702,7 @@ export function replay(events: readonly AppEvent[]): AppState {
       keptAt: s.keptAt,
       practice: s.practice.value,
       unit: s.unit.value,
+      stall: s.stall.value,
       levels: (levelsBySkill.get(s.id) ?? []).sort(byOrder),
       sessions: (sessionsBySkill.get(s.id) ?? []).sort((a, b) => a.ts - b.ts),
     });
@@ -570,6 +740,7 @@ export function replay(events: readonly AppEvent[]): AppState {
     fieldConflict('skill', s.id, 'state', skillLabel(s), s.state);
     fieldConflict('skill', s.id, 'practice', skillLabel(s), s.practice);
     fieldConflict('skill', s.id, 'unit', skillLabel(s), s.unit);
+    fieldConflict('skill', s.id, 'stall', skillLabel(s), s.stall);
   }
   for (const l of levels.values()) {
     if (!levelVisible(l)) continue;
@@ -582,6 +753,7 @@ export function replay(events: readonly AppEvent[]): AppState {
     fieldConflict('milestone', m.id, 'evidenceType', milestoneLabel(m), m.evidenceType);
     fieldConflict('milestone', m.id, 'criterion', milestoneLabel(m), m.criterion);
     fieldConflict('milestone', m.id, 'target', milestoneLabel(m), m.target);
+    fieldConflict('milestone', m.id, 'carry', milestoneLabel(m), m.carry);
   }
   if (settings.activeCap) fieldConflict('setting', 'activeCap', 'activeCap', 'Settings', settings.activeCap);
   if (settings.stallDays) fieldConflict('setting', 'stallDays', 'stallDays', 'Settings', settings.stallDays);
@@ -601,16 +773,16 @@ export function replay(events: readonly AppEvent[]): AppState {
   for (const m of milestones.values()) {
     const l = levels.get(m.levelId)!;
     const s = skills.get(l.skillId)!;
-    for (const item of m.log) {
-      if (item.kind !== 'evidence') continue;
+    for (const item of m.evidence) {
+      if (item.deleted) continue;
       if (m.deletedBy && concurrent(m.deletedBy, item.src)) {
-        noteDelete('milestone', m.id, milestoneLabel(m), m.deletedBy, item.evidence);
+        noteDelete('milestone', m.id, milestoneLabel(m), m.deletedBy, item.e);
       }
       if (l.deletedBy && concurrent(l.deletedBy, item.src)) {
-        noteDelete('level', l.id, levelLabel(l), l.deletedBy, item.evidence);
+        noteDelete('level', l.id, levelLabel(l), l.deletedBy, item.e);
       }
       if (s.deletedBy && concurrent(s.deletedBy, item.src)) {
-        noteDelete('skill', s.id, skillLabel(s), s.deletedBy, item.evidence);
+        noteDelete('skill', s.id, skillLabel(s), s.deletedBy, item.e);
       }
     }
   }

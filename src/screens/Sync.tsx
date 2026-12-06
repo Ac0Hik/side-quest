@@ -23,6 +23,8 @@ function showValue(field: string, value: unknown): string {
   if (Array.isArray(value)) return value.length ? value.join(', ') : '(none)';
   if (field === 'state' || field === 'evidenceType' || field === 'practice') return VALUE_LABELS[String(value)] ?? String(value);
   if (field === 'stallDays') return plural(Number(value), 'day');
+  if (field === 'stall') return value === null ? 'Default' : value === 0 ? 'Never' : plural(Number(value), 'day');
+  if (field === 'carry') return value ? 'Previous quest' : '0';
   const s = String(value);
   return s === '' ? '(empty)' : s;
 }

@@ -6,6 +6,7 @@ import { useEffect, useState } from 'react';
 export type Route =
   | { name: 'home' }
   | { name: 'skill'; id: string }
+  | { name: 'history'; id: string }
   | { name: 'log'; id: string }
   | { name: 'edit'; id: string }
   | { name: 'new'; state: 'active' | 'wishlist' }
@@ -20,6 +21,8 @@ export function parseRoute(hash: string): Route {
   switch (head) {
     case 'skill':
       return arg ? { name: 'skill', id: arg } : { name: 'home' };
+    case 'history':
+      return arg ? { name: 'history', id: arg } : { name: 'home' };
     case 'log':
       return arg ? { name: 'log', id: arg } : { name: 'home' };
     case 'edit':
@@ -52,6 +55,7 @@ export function href(route: Route): string {
     case 'home':
       return '#/';
     case 'skill':
+    case 'history':
     case 'log':
     case 'edit':
       return `#/${route.name}/${encodeURIComponent(route.id)}`;
