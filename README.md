@@ -93,6 +93,14 @@ All colors come from the tokens in `src/themes.ts`. To add a theme, add an entry
 | "Keep" in the review | Hides the skill from *Needs a decision* for 7 days. The Home card still shows it as stalled. |
 | Mastered | Clearing every level offers *Mark mastered*; it is never automatic. |
 
+## Versioning
+
+The release version lives in `package.json` (`major.minor.patch`, starting at 1.0.0) and shows at the bottom of Config with the commit and build time, e.g. `v1.0.0 · d64d400 · DEC 6 2026 · 20:15`. Bump it in the commit that ships the change:
+
+- **Major**: something an older device can no longer read or sync safely.
+- **Minor**: a new feature (new events are fine; older devices keep and ignore them).
+- **Patch**: fixes and small tweaks.
+
 ## Icons
 
 `npm run icons` redraws the PNGs in `public/icons/` (script in `scripts/gen-icons.mjs`, no dependencies).

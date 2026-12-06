@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { releaseLabel } from '../src/core/format';
 import { replay } from '../src/core/reducer';
 import { findMilestone, idleDays, isStalled, progress, weeklyReview } from '../src/core/selectors';
 import { DAY, Device, seedSpanish, shuffled, T0 } from './helpers';
@@ -172,5 +173,15 @@ describe('focus mechanics', () => {
     expect(d.state.settings).toEqual({ activeCap: 3, stallDays: 14 });
     d.do({ type: 'setting.set', p: { key: 'activeCap', value: 2 } }, { type: 'setting.set', p: { key: 'stallDays', value: 21 } });
     expect(d.state.settings).toEqual({ activeCap: 2, stallDays: 21 });
+  });
+});
+
+describe('release label', () => {
+  it('shows the version, commit and local build date and time', () => {
+    const ts = new Date(2026, 11, 6, 20, 5).getTime();
+    expect(releaseLabel('1.0.0', 'd64d400', ts)).toBe('v1.0.0 · d64d400 · DEC 6 2026 · 20:05');
+    expect(__APP_VERSION__).toMatch(/^\d+\.\d+\.\d+$/);
+    expect(__BUILD_SHA__).toMatch(/^([0-9a-f]{7}|dev)$/);
+    expect(typeof __BUILD_TIME__).toBe('number');
   });
 });

@@ -70,6 +70,12 @@ export function safeUrl(link: string): string | null {
 
 const pad = (n: number): string => String(n).padStart(2, '0');
 
+/** "v1.0.0 · d64d400 · DEC 6 2026 · 20:15", in local time. */
+export function releaseLabel(version: string, sha: string, ts: number): string {
+  const d = new Date(ts);
+  return `v${version} · ${sha} · ${shortDate(ts)} ${d.getFullYear()} · ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
 /** Local calendar day as "YYYY-MM-DD", the format of a date input. */
 export function dayKey(ts: number): string {
   const d = new Date(ts);

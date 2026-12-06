@@ -1,4 +1,4 @@
-import { plural } from '../core/format';
+import { plural, releaseLabel } from '../core/format';
 import { CAP_MAX, CAP_MIN, STALL_MAX, STALL_MIN } from '../core/reducer';
 import type { SettingKey } from '../core/types';
 import { useStore } from '../store/store';
@@ -91,6 +91,9 @@ export function Settings({ theme, onTheme }: { theme: ThemeKey; onTheme: (t: The
       <p className="muted small">
         Everything is stored on this device only. Export a JSON backup now and then. Importing never overwrites: it only adds what this device is missing.
       </p>
+
+      <SectionLabel>VERSION</SectionLabel>
+      <p className="mono-note">{releaseLabel(__APP_VERSION__, __BUILD_SHA__, __BUILD_TIME__)}</p>
     </div>
   );
 }
