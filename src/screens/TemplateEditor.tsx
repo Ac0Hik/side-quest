@@ -1,11 +1,13 @@
 import { useState } from 'react';
-import { validateLadder, type LevelDraft } from '../core/actions';
+import { brokenRequirements, validateLadder, type LevelDraft } from '../core/actions';
+import { plural } from '../core/format';
 import { UNIT_MAX } from '../core/reducer';
 import { bodyFromLevels, templateLadder } from '../core/templates';
 import type { EventDraft, PracticeUnit, Template } from '../core/types';
 import { newId } from '../store/db';
 import { useStore } from '../store/store';
 import { BackLink, ConfirmButton, Empty, ScreenHead, SectionLabel, Segmented } from '../ui/bits';
+import { ImportPanel } from '../ui/importer';
 import { LadderEditor, PRACTICE_OPTIONS } from '../ui/ladder';
 import { navigate } from '../ui/router';
 import { useToast } from '../ui/toast';
@@ -26,7 +28,13 @@ function Editor({ existing }: { existing: Template | null }) {
       : { name: '', practice: 'time', unit: '', levels: [] },
   );
   const [saving, setSaving] = useState(false);
-  const update = (patch: Partial<TemplateDraft>): void => setDraft((d) => ({ ...d, ...patch }));
+  // Set once the user has seen that saving drops requirements a move left behind.
+  const [confirmDrop, setConfirmDrop] = useState(false);
+  const update = (patch: Partial<TemplateDraft>): void => {
+    setDraft((d) => ({ ...d, ...patch }));
+    setConfirmDrop(false);
+  };
+  const broken = brokenRequirements(draft.levels);
   // A template cannot start from itself.
   const others = state.templates.filter((t) => t.id !== existing?.id);
 
@@ -40,6 +48,10 @@ function Editor({ existing }: { existing: Template | null }) {
         : validateLadder(draft.levels);
     if (problem) {
       flash(problem);
+      return;
+    }
+    if (broken > 0 && !confirmDrop) {
+      setConfirmDrop(true);
       return;
     }
     const body = bodyFromLevels(draft.levels, draft.practice, draft.unit);
@@ -80,6 +92,9 @@ function Editor({ existing }: { existing: Template | null }) {
       <ScreenHead kicker={existing ? '// EDIT TEMPLATE' : '// NEW TEMPLATE'} title={existing ? 'Edit template' : 'New template'} />
       <p className="muted small">Skills already made from this template are never changed by editing it.</p>
 
+      {/* A skill file's "why" and "tags" have no place in a template and are left out. */}
+      {!existing && <ImportPanel onImport={({ name, practice, unit, levels }) => update({ name, practice, unit, levels })} />}
+
       <label className="field">
         <span className="mono-label">TEMPLATE NAME</span>
         <input type="text" value={draft.name} onChange={(e) => update({ name: e.target.value })} placeholder="Collector ladder, moves to unlock…" maxLength={60} />
@@ -98,8 +113,14 @@ function Editor({ existing }: { existing: Template | null }) {
 
       <LadderEditor levels={draft.levels} onChange={(levels) => update({ levels })} templates={others} onPick={({ levels, practice }) => update({ levels, ...practice })} />
 
+      {confirmDrop && (
+        <p className="warn-box" role="alert">
+          Saving drops {plural(broken, 'requirement')} that no longer point above their quest. Press Save again to confirm.
+        </p>
+      )}
+
       <button type="button" className="btn-primary" onClick={save} disabled={saving}>
-        Save template
+        {confirmDrop ? 'Save anyway' : 'Save template'}
       </button>
       {existing && <ConfirmButton label="DELETE TEMPLATE" confirmLabel="TAP AGAIN TO DELETE" onConfirm={remove} />}
     </div>

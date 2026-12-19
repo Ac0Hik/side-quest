@@ -1,0 +1,44 @@
+{
+  "format": "side-quest-skill/1",
+  "name": "Chess",
+  "why": "Hold my own at the club",
+  "tags": ["games", "strategy"],
+  "practice": "count",
+  "unit": "games",
+  "levels": [
+    {
+      "name": "Rank E",
+      "description": "Knows the rules.",
+      "quests": [
+        { "title": "Learn how every piece moves", "type": "output", "criterion": "Play a full game without help" },
+        { "title": "Play 10 games", "type": "count", "target": 10, "criterion": "A full game, win or lose" }
+      ]
+    },
+    {
+      "name": "Rank D",
+      "description": "Plays with a plan.",
+      "quests": [
+        {
+          "title": "Play 50 games",
+          "type": "count",
+          "target": 50,
+          "carry": true,
+          "requires": [{ "level": "Rank E" }]
+        },
+        {
+          "title": "Explain three openings",
+          "description": "Italian, London and Sicilian.",
+          "type": "rating",
+          "target": 7,
+          "criterion": "I can explain the idea behind each one",
+          "requires": [{ "level": "Rank E", "quest": "Learn how every piece moves" }]
+        }
+      ]
+    },
+    {
+      "name": "Rank S",
+      "description": "Club strength.",
+      "quests": [{ "title": "Beat a 1600-rated player", "type": "output", "criterion": "Link the game" }]
+    }
+  ]
+}

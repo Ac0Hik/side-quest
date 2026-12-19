@@ -1,6 +1,6 @@
 // Read-only views over the derived state: level progress, stalls, the weekly review.
 
-import type { AppState, Evidence, Level, Milestone, Session, Skill } from './types';
+import type { AppState, Evidence, Level, Milestone, Requirement, Session, Skill } from './types';
 
 export const DAY = 24 * 60 * 60 * 1000;
 export const REVIEW_DAYS = 7;
@@ -10,35 +10,76 @@ export interface Progress {
   empty: boolean;
   /** Every quest on every level is cleared. */
   complete: boolean;
-  /** Index of the level being worked on (levels.length when complete). */
+  /** Index of the highest level with every quest cleared, or -1. Levels below it may still be open. */
+  rank: number;
+  rankLevel: Level | null;
+  /** First open quest on the ladder. Requirements only point back up, so it is never locked. */
+  next: Milestone | null;
+  /** Index of the level `next` is on (levels.length when complete). */
   li: number;
   level: Level | null;
+  /** Quests cleared on that level, out of its total. */
   done: number;
   total: number;
-  /** First open quest in the current level. */
-  next: Milestone | null;
+  /** Open quests left on the whole ladder. */
+  left: number;
 }
 
-/** A level is reached once all of its milestones are done; the current level is the first with one open. */
+/** Every quest on the level is cleared. An empty level is never cleared. */
+export function levelCleared(level: Level): boolean {
+  return level.milestones.length > 0 && level.milestones.every((m) => m.done);
+}
+
+/**
+ * Your rank is the highest level you have cleared, even with levels below it
+ * still open. You work on the first open quest from the bottom of the ladder.
+ */
 export function progress(skill: Skill): Progress {
-  const hasAny = skill.levels.some((l) => l.milestones.length > 0);
-  if (!hasAny) {
-    return { empty: true, complete: false, li: 0, level: skill.levels[0] ?? null, done: 0, total: 0, next: null };
-  }
+  const quests = skill.levels.flatMap((l) => l.milestones);
+  const left = quests.filter((m) => !m.done).length;
+  let rank = -1;
+  skill.levels.forEach((l, i) => {
+    if (levelCleared(l)) rank = i;
+  });
+  const rankLevel = skill.levels[rank] ?? null;
+  const base = { empty: quests.length === 0, complete: quests.length > 0 && left === 0, rank, rankLevel, left };
   const li = skill.levels.findIndex((l) => l.milestones.some((m) => !m.done));
   if (li === -1) {
-    return { empty: false, complete: true, li: skill.levels.length, level: null, done: 0, total: 0, next: null };
+    return { ...base, next: null, li: base.empty ? 0 : skill.levels.length, level: base.empty ? (skill.levels[0] ?? null) : null, done: 0, total: 0 };
   }
   const level = skill.levels[li];
   return {
-    empty: false,
-    complete: false,
+    ...base,
+    next: level.milestones.find((m) => !m.done) ?? null,
     li,
     level,
     done: level.milestones.filter((m) => m.done).length,
     total: level.milestones.length,
-    next: level.milestones.find((m) => !m.done) ?? null,
   };
+}
+
+export function requirementMet(skill: Skill, r: Requirement): boolean {
+  if (r.kind === 'level') return skill.levels.find((l) => l.id === r.id)?.milestones.every((m) => m.done) ?? true;
+  for (const l of skill.levels) {
+    const m = l.milestones.find((x) => x.id === r.id);
+    if (m) return m.done;
+  }
+  return true;
+}
+
+/** What a quest still waits on. Empty = it can be logged. */
+export function unmetRequirements(skill: Skill, m: Milestone): Requirement[] {
+  return m.requires.filter((r) => !requirementMet(skill, r));
+}
+
+/** "LV 2 · Beginner" for a level, the title for a quest. */
+export function requirementLabel(skill: Skill, r: Requirement): string {
+  for (const [i, l] of skill.levels.entries()) {
+    if (r.kind === 'level' && l.id === r.id) return `LV ${i + 1} · ${l.name}`;
+    const m = r.kind === 'quest' ? l.milestones.find((x) => x.id === r.id) : undefined;
+    if (m) return m.title;
+  }
+  return '?';
 }
 
 export function findSkill(state: AppState, id: string): Skill | undefined {

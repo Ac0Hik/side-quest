@@ -10,9 +10,10 @@ function SkillCard({ skill }: { skill: Skill }) {
   const stalled = isStalled(skill, state.settings.stallDays, now);
   const last = lastProgressAt(skill);
   const left = p.total - p.done;
-  const isLastLevel = p.li === skill.levels.length - 1;
+  // Clearing this level finishes the skill when every other open quest is already done.
+  const isLastLevel = left === p.left;
 
-  const levelName = p.complete ? 'All levels cleared' : p.empty ? 'No quests yet' : p.level!.name;
+  const levelName = p.complete ? 'All levels cleared' : p.empty ? 'No quests yet' : (p.rankLevel?.name ?? 'No level cleared yet');
   const status = stalled
     ? `Idle ${plural(idleDays(skill, now), 'day')} · losing momentum`
     : `${levelName} · ${last === null ? 'No progress yet' : relativeDay(last, now)}`;
@@ -21,13 +22,15 @@ function SkillCard({ skill }: { skill: Skill }) {
     ? 'ALL LEVELS CLEARED'
     : p.empty
       ? 'LADDER IS EMPTY'
-      : `${p.done}/${p.total} CLEARED · ${left} ${left === 1 ? 'QUEST' : 'QUESTS'} TO ${isLastLevel ? 'MASTERY' : `LV ${p.li + 2}`}`;
+      : p.li < p.rank
+        ? `LV ${p.li + 1} SKIPPED · ${left} ${left === 1 ? 'QUEST' : 'QUESTS'} LEFT THERE`
+        : `${p.done}/${p.total} CLEARED · ${left} ${left === 1 ? 'QUEST' : 'QUESTS'} TO ${isLastLevel ? 'MASTERY' : `LV ${p.li + 1}`}`;
 
   return (
     <Link to={{ name: 'skill', id: skill.id }} className={stalled ? 'cut cut-18 skill-card stalled' : 'cut cut-18 skill-card'}>
       <div className="cut-inner cut-18 skill-card-inner">
         <div className="skill-card-top">
-          <HexBadge level={p.complete ? null : p.li + 1} />
+          <HexBadge level={p.complete ? null : p.rank + 1} />
           <div className="skill-card-id">
             <span className="skill-name">{skill.name}</span>
             <span className={stalled ? 'skill-status warn' : 'skill-status'}>{status}</span>

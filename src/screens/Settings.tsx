@@ -4,6 +4,7 @@ import type { SettingKey } from '../core/types';
 import { useStore } from '../store/store';
 import { THEME_ORDER, THEMES, type ThemeKey } from '../themes';
 import { Link, ScreenHead, SectionLabel, Stepper } from '../ui/bits';
+import { FormatFiles } from '../ui/importer';
 import { useToast } from '../ui/toast';
 import { TransferButtons } from '../ui/transfer';
 
@@ -81,6 +82,10 @@ export function Settings({ theme, onTheme }: { theme: ThemeKey; onTheme: (t: The
       <Link to={{ name: 'template', id: 'new' }} className="btn-ghost btn-block">
         + NEW TEMPLATE
       </Link>
+
+      <SectionLabel>SKILL FILE FORMAT</SectionLabel>
+      <p className="muted small">Write a skill ladder as a file, by hand or with an AI, then import it from + New skill or + New template.</p>
+      <FormatFiles />
 
       <SectionLabel>DATA</SectionLabel>
       <Link to={{ name: 'sync' }} className={conflicts > 0 ? 'flat-card setting-row row-link warn-edge' : 'flat-card setting-row row-link'}>

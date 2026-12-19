@@ -15,6 +15,7 @@ import {
   type Level,
   type Milestone,
   type PracticeUnit,
+  type Requirement,
   type Session,
   type SettingKey,
   type Skill,
@@ -22,6 +23,7 @@ import {
   type Template,
   type TemplateBody,
   type TemplateLevel,
+  type TemplateRequirement,
 } from './types';
 
 export const RATING_MIN = 1;
@@ -36,6 +38,7 @@ export const MINUTES_MAX = 24 * 60;
 export const UNIT_MAX = 30;
 export const TEMPLATE_LEVELS_MAX = 50;
 export const TEMPLATE_QUESTS_MAX = 100;
+export const REQUIRES_MAX = 50;
 
 /** Total order used for replay: timestamp, then device, then per-device sequence. */
 export function compareEvents(a: AppEvent, b: AppEvent): number {
@@ -135,6 +138,8 @@ interface RMilestone {
   target: Register<number>;
   order: Register<number>;
   carry: Register<boolean>;
+  /** null = an older quest that needs the level before its own. */
+  requires: Register<Requirement[] | null>;
   deletedBy: AppEvent | null;
   evidence: REvidence[];
   epoch: number;
@@ -172,6 +177,37 @@ const isMinutes = (v: unknown): v is number => isNum(v) && v > 0 && v <= MINUTES
 const isAt = (v: unknown, ev: AppEvent): v is number => isNum(v) && v >= 0 && v <= ev.ts;
 const isStall = (v: unknown): v is number | null => v === null || isIntIn(v, 0, STALL_MAX);
 
+/** A requirement list from disk, without duplicates, or null if anything in it is off. */
+export function parseRequires(v: unknown): Requirement[] | null {
+  if (!Array.isArray(v) || v.length > REQUIRES_MAX) return null;
+  const out: Requirement[] = [];
+  for (const raw of v as unknown[]) {
+    const r = raw as Record<string, unknown> | null;
+    if (!r || (r.kind !== 'level' && r.kind !== 'quest') || !isId(r.id)) return null;
+    if (!out.some((o) => o.kind === r.kind && o.id === r.id)) out.push({ kind: r.kind, id: r.id });
+  }
+  return out;
+}
+
+/** Template requirements for the quest at `level`/`quest`, keeping only ones that point back up the ladder. */
+function parseTemplateRequires(v: unknown, level: number, quest: number, levels: TemplateLevel[]): TemplateRequirement[] {
+  if (!Array.isArray(v)) return [];
+  const out: TemplateRequirement[] = [];
+  for (const raw of (v as unknown[]).slice(0, REQUIRES_MAX)) {
+    const r = raw as Record<string, unknown> | null;
+    if (!r || !isIntIn(r.level, 0, level)) continue;
+    if (r.kind === 'level' && r.level < level) {
+      if (!out.some((o) => o.kind === 'level' && o.level === r.level)) out.push({ kind: 'level', level: r.level });
+    } else if (r.kind === 'quest' && isIntIn(r.quest, 0, TEMPLATE_QUESTS_MAX)) {
+      const inRange = r.level < level ? r.quest < levels[r.level].quests.length : r.quest < quest;
+      if (inRange && !out.some((o) => o.kind === 'quest' && o.level === r.level && o.quest === r.quest)) {
+        out.push({ kind: 'quest', level: r.level, quest: r.quest });
+      }
+    }
+  }
+  return out;
+}
+
 /** A template body from disk, cleaned up, or null if anything in it is off. */
 export function parseTemplateBody(v: unknown): TemplateBody | null {
   if (!v || typeof v !== 'object') return null;
@@ -185,7 +221,15 @@ export function parseTemplateBody(v: unknown): TemplateBody | null {
     for (const rq of l.quests as unknown[]) {
       const q = rq as Record<string, unknown> | null;
       if (!q || !isName(q.title) || !isEvidenceType(q.evidenceType) || !isStr(q.criterion) || !isTarget(q.target)) return null;
-      quests.push({ title: q.title.trim(), description: isStr(q.description) ? q.description : '', evidenceType: q.evidenceType, criterion: q.criterion, target: q.target, carry: q.carry === true });
+      quests.push({
+        title: q.title.trim(),
+        description: isStr(q.description) ? q.description : '',
+        evidenceType: q.evidenceType,
+        criterion: q.criterion,
+        target: q.target,
+        carry: q.carry === true,
+        requires: parseTemplateRequires(q.requires, levels.length, quests.length, levels),
+      });
     }
     levels.push({ name: l.name.trim(), description: l.description, quests });
   }
@@ -444,6 +488,7 @@ export function replay(events: readonly AppEvent[]): AppState {
           target: reg(ev, p.target),
           order: reg(ev, p.order),
           carry: reg(ev, p.carry === true),
+          requires: reg(ev, p.requires === undefined ? null : (parseRequires(p.requires) ?? [])),
           deletedBy: null,
           evidence: [],
           epoch: 0,
@@ -471,7 +516,13 @@ export function replay(events: readonly AppEvent[]): AppState {
         else if (p.field === 'target' && isTarget(p.value)) m.target.set(ev, p.value);
         else if (p.field === 'order' && isNum(p.value)) m.order.set(ev, p.value);
         else if (p.field === 'carry' && typeof p.value === 'boolean') m.carry.set(ev, p.value);
-        else break;
+        else if (p.field === 'requires') {
+          const requires = parseRequires(p.value);
+          if (!requires) break;
+          m.requires.set(ev, requires);
+          // Requirements only lock logging; they never change progress.
+          break;
+        } else break;
         if (p.field !== 'title' && p.field !== 'description' && p.field !== 'criterion') settle(skillOf(m), ev, false, null);
         break;
       }
@@ -688,6 +739,7 @@ export function replay(events: readonly AppEvent[]): AppState {
   const milestoneVisible = (m: RMilestone): boolean => !m.deletedBy && levelVisible(levels.get(m.levelId)!);
 
   const milestonesByLevel = new Map<string, Milestone[]>();
+  const rawRequires = new Map<string, Requirement[] | null>();
   for (const m of milestones.values()) {
     if (m.deletedBy) continue;
     // Shown oldest first by when it happened, so backdated logs fall into place.
@@ -705,16 +757,44 @@ export function replay(events: readonly AppEvent[]): AppState {
       target: m.target.value,
       order: m.order.value,
       carry: m.carry.value,
+      requires: [],
+      requiresSet: m.requires.value !== null,
       evidence,
       own: m.own,
       logged: m.logged,
       done: m.done,
       doneAt: m.doneAt,
     };
+    rawRequires.set(m.id, m.requires.value);
     const list = milestonesByLevel.get(m.levelId);
     if (list) list.push(built);
     else milestonesByLevel.set(m.levelId, [built]);
   }
+
+  /**
+   * Fill in each quest's requirements now the ladder order is known. Only
+   * levels above and quests before it count, so nothing can ever wait on
+   * itself, even after reorders on two devices.
+   */
+  const resolveRequires = (ladder: Level[]): void => {
+    const levelAt = new Map(ladder.map((l, i) => [l.id, i]));
+    const questAt = new Map(ladder.flatMap((l, i) => l.milestones.map((m, k) => [m.id, [i, k]] as const)));
+    ladder.forEach((l, li) => {
+      l.milestones.forEach((m, mi) => {
+        const raw = rawRequires.get(m.id) ?? null;
+        if (raw === null) {
+          const above = ladder.slice(0, li).reverse().find((x) => x.milestones.length > 0);
+          m.requires = above ? [{ kind: 'level', id: above.id }] : [];
+          return;
+        }
+        m.requires = raw.filter((r) => {
+          if (r.kind === 'level') return (levelAt.get(r.id) ?? li) < li;
+          const at = questAt.get(r.id);
+          return at !== undefined && (at[0] < li || (at[0] === li && at[1] < mi));
+        });
+      });
+    });
+  };
 
   const levelsBySkill = new Map<string, Level[]>();
   for (const l of levels.values()) {
@@ -744,6 +824,8 @@ export function replay(events: readonly AppEvent[]): AppState {
   const outSkills: Skill[] = [];
   for (const s of skills.values()) {
     if (s.deletedBy) continue;
+    const ladder = (levelsBySkill.get(s.id) ?? []).sort(byOrder);
+    resolveRequires(ladder);
     outSkills.push({
       id: s.id,
       name: s.name.value,
@@ -756,7 +838,7 @@ export function replay(events: readonly AppEvent[]): AppState {
       practice: s.practice.value,
       unit: s.unit.value,
       stall: s.stall.value,
-      levels: (levelsBySkill.get(s.id) ?? []).sort(byOrder),
+      levels: ladder,
       sessions: (sessionsBySkill.get(s.id) ?? []).sort((a, b) => a.ts - b.ts),
     });
   }
@@ -784,7 +866,7 @@ export function replay(events: readonly AppEvent[]): AppState {
   const milestoneLabel = (m: RMilestone): string =>
     `${skillLabel(skills.get(levels.get(m.levelId)!.skillId)!)} › ${m.title.value}`;
 
-  // `order` is left out on purpose: concurrent reorders just take the latest.
+  // `order` and `requires` are left out on purpose: concurrent edits just take the latest.
   for (const s of skills.values()) {
     if (s.deletedBy) continue;
     fieldConflict('skill', s.id, 'name', skillLabel(s), s.name);

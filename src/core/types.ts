@@ -10,7 +10,10 @@ export const SKILL_STATES: readonly SkillState[] = ['wishlist', 'active', 'pause
 
 export type SkillField = 'name' | 'why' | 'tags' | 'state' | 'practice' | 'unit' | 'stall';
 export type LevelField = 'name' | 'description' | 'order';
-export type MilestoneField = 'title' | 'description' | 'evidenceType' | 'criterion' | 'target' | 'order' | 'carry';
+export type MilestoneField = 'title' | 'description' | 'evidenceType' | 'criterion' | 'target' | 'order' | 'carry' | 'requires';
+
+/** Something a quest needs cleared before it can be logged: a whole level, or one quest. */
+export type Requirement = { kind: 'level'; id: string } | { kind: 'quest'; id: string };
 export type SettingKey = 'activeCap' | 'stallDays';
 
 export interface Payloads {
@@ -47,6 +50,11 @@ export interface Payloads {
     carry?: boolean;
     /** Optional flavor text; older events leave it out. */
     description?: string;
+    /**
+     * What must be cleared first. Older events leave it out: levels were
+     * strictly in order then, so those quests need the level before theirs.
+     */
+    requires?: Requirement[];
   };
   'milestone.set': { milestoneId: string; field: MilestoneField; value: unknown };
   'milestone.delete': { milestoneId: string };
@@ -142,6 +150,13 @@ export interface Milestone {
   order: number;
   /** Count quests: start from the previous count quest's total instead of 0. */
   carry: boolean;
+  /** Only ever earlier levels or quests on the ladder; anything else is left out. */
+  requires: Requirement[];
+  /**
+   * False for quests from before dependencies existed: `requires` is then
+   * worked out from the ladder (the nearest level above with quests).
+   */
+  requiresSet: boolean;
   evidence: Evidence[];
   /** This quest's own logs: a count log adds its amount, any other log adds 1. */
   own: number;
@@ -233,6 +248,9 @@ export interface DeleteConflict {
 
 export type Conflict = FieldConflict | DeleteConflict;
 
+/** A requirement as a template stores it: by position, since templates have no ids. */
+export type TemplateRequirement = { kind: 'level'; level: number } | { kind: 'quest'; level: number; quest: number };
+
 /** A quest as a template stores it: no progress, no ids. */
 export interface TemplateQuest {
   title: string;
@@ -241,6 +259,7 @@ export interface TemplateQuest {
   criterion: string;
   target: number;
   carry: boolean;
+  requires: TemplateRequirement[];
 }
 
 export interface TemplateLevel {

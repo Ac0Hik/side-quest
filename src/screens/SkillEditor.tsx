@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { diffSkill, draftFromSkill, evidenceLostBy, questsClearedBy, validateDraft, type SkillDraft } from '../core/actions';
+import { brokenRequirements, diffSkill, draftFromSkill, evidenceLostBy, questsClearedBy, validateDraft, type SkillDraft } from '../core/actions';
 import { plural } from '../core/format';
 import { STALL_MAX, STALL_MIN, UNIT_MAX } from '../core/reducer';
 import { activeSkills } from '../core/selectors';
@@ -7,6 +7,7 @@ import type { Skill } from '../core/types';
 import { newId } from '../store/db';
 import { useStore } from '../store/store';
 import { BackLink, ConfirmButton, Empty, ScreenHead, SectionLabel, Segmented, Stepper } from '../ui/bits';
+import { ImportPanel } from '../ui/importer';
 import { LadderEditor, PRACTICE_OPTIONS } from '../ui/ladder';
 import { navigate, type Route } from '../ui/router';
 import { useToast } from '../ui/toast';
@@ -17,7 +18,7 @@ function Editor({ existing, initialState }: { existing: Skill | null; initialSta
   const [draft, setDraft] = useState<SkillDraft>(() =>
     existing ? draftFromSkill(existing) : { name: '', why: '', tags: '', state: initialState, practice: 'time', unit: '', stall: null, levels: [] },
   );
-  // Set once the user has seen the warnings about removed entries or quests this save clears.
+  // Set once the user has seen the warnings about removed entries, quests this save clears or requirements it drops.
   const [confirmLoss, setConfirmLoss] = useState(false);
   const [saving, setSaving] = useState(false);
 
@@ -38,7 +39,8 @@ function Editor({ existing, initialState }: { existing: Skill | null; initialSta
     }
     const lost = evidenceLostBy(existing, draft);
     const clears = questsClearedBy(existing, draft);
-    if ((lost > 0 || clears > 0) && !confirmLoss) {
+    const broken = brokenRequirements(draft.levels);
+    if ((lost > 0 || clears > 0 || broken > 0) && !confirmLoss) {
       setConfirmLoss(true);
       return;
     }
@@ -67,6 +69,7 @@ function Editor({ existing, initialState }: { existing: Skill | null; initialSta
 
   const lostCount = evidenceLostBy(existing, draft);
   const clearCount = questsClearedBy(existing, draft);
+  const brokenCount = brokenRequirements(draft.levels);
   const globalStall = state.settings.stallDays;
   const stallMode = draft.stall === null ? 'default' : draft.stall === 0 ? 'never' : 'custom';
 
@@ -74,6 +77,9 @@ function Editor({ existing, initialState }: { existing: Skill | null; initialSta
     <div className="stack narrow">
       <BackLink to={back}>{existing ? existing.name : initialState === 'wishlist' ? 'WISHLIST' : 'QUEST LOG'}</BackLink>
       <ScreenHead kicker={existing ? '// EDIT SKILL' : '// NEW SKILL'} title={existing ? 'Edit skill' : 'New skill'} />
+
+      {/* Imported skills start on the wishlist; the filled-in form is the preview. */}
+      {!existing && <ImportPanel onImport={(s) => update({ ...s, tags: s.tags.join(', '), stall: null, state: 'wishlist' })} />}
 
       <label className="field">
         <span className="mono-label">NAME</span>
@@ -162,6 +168,7 @@ function Editor({ existing, initialState }: { existing: Skill | null; initialSta
           {[
             lostCount > 0 && `Saving removes quests that hold ${plural(lostCount, 'logged entry', 'logged entries')}.`,
             clearCount > 0 && `Saving this clears ${plural(clearCount, 'quest')}.`,
+            brokenCount > 0 && `Saving drops ${plural(brokenCount, 'requirement')} that no longer point above their quest.`,
           ]
             .filter(Boolean)
             .join(' ')}{' '}
@@ -170,7 +177,7 @@ function Editor({ existing, initialState }: { existing: Skill | null; initialSta
       )}
 
       <button type="button" className="btn-primary" onClick={save} disabled={saving}>
-        {confirmLoss ? (lostCount > 0 ? 'Save and remove' : 'Save and clear') : 'Save'}
+        {confirmLoss ? (lostCount > 0 ? 'Save and remove' : clearCount > 0 ? 'Save and clear' : 'Save anyway') : 'Save'}
       </button>
 
       {existing && <ConfirmButton label="DELETE SKILL" confirmLabel="TAP AGAIN TO DELETE FOR GOOD" onConfirm={remove} />}

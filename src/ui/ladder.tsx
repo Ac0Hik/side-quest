@@ -2,7 +2,7 @@
 // the template picker shown while a ladder is still empty.
 
 import { useState } from 'react';
-import { DEFAULT_TARGET, type LevelDraft, type MilestoneDraft } from '../core/actions';
+import { DEFAULT_TARGET, requirementAllowed, requirePreviousLevels, type LevelDraft, type MilestoneDraft, type RequirementDraft } from '../core/actions';
 import { plural } from '../core/format';
 import { COUNT_MAX, RATING_MAX, RATING_MIN } from '../core/reducer';
 import { counterProblem, gentleTargets, RANK_SETS, rankLadder, STEPS_MAX, templateLadder } from '../core/templates';
@@ -39,7 +39,7 @@ const CRITERION_HINT: Record<EvidenceType, string> = {
   count: 'A full game, start to finish',
 };
 
-const blankMilestone = (): MilestoneDraft => ({ key: newId(), title: '', description: '', evidenceType: 'output', criterion: '', target: DEFAULT_TARGET, carry: false });
+const blankMilestone = (): MilestoneDraft => ({ key: newId(), title: '', description: '', evidenceType: 'output', criterion: '', target: DEFAULT_TARGET, carry: false, requires: [] });
 const blankLevel = (name = ''): LevelDraft => ({ key: newId(), name, description: '', milestones: [] });
 
 function move<T>(list: T[], from: number, to: number): T[] {
@@ -50,11 +50,76 @@ function move<T>(list: T[], from: number, to: number): T[] {
   return next;
 }
 
+interface RequirementChoice extends RequirementDraft {
+  label: string;
+}
+
+const sameRequirement = (a: RequirementDraft, b: RequirementDraft): boolean => a.kind === b.kind && a.key === b.key;
+
+/** The quest's requirements, and a picker for levels above it and quests before it. */
+function RequiresEditor({
+  n,
+  requires,
+  choices,
+  labels,
+  onChange,
+}: {
+  n: number;
+  requires: RequirementDraft[];
+  choices: RequirementChoice[];
+  labels: Map<string, string>;
+  onChange: (requires: RequirementDraft[]) => void;
+}) {
+  const available = choices.filter((c) => !requires.some((r) => sameRequirement(r, c)));
+  return (
+    <div className="stack-sm">
+      <span className="mono-label">REQUIRES (OPTIONAL)</span>
+      {requires.length > 0 && (
+        <ul className="req-list">
+          {requires.map((r) => {
+            const ok = choices.some((c) => sameRequirement(c, r));
+            const label = labels.get(r.key) ?? 'Removed';
+            return (
+              <li key={`${r.kind}:${r.key}`} className={ok ? 'req-chip' : 'req-chip broken'}>
+                <span>{ok ? label : `${label} · no longer above, dropped on save`}</span>
+                <button type="button" className="icon-btn" aria-label={`Remove requirement ${label}`} onClick={() => onChange(requires.filter((x) => x !== r))}>
+                  ✕
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {available.length > 0 ? (
+        <select
+          aria-label={`Add a requirement to quest ${n}`}
+          value=""
+          onChange={(e) => {
+            const picked = available.find((c) => `${c.kind}:${c.key}` === e.target.value);
+            if (picked) onChange([...requires, { kind: picked.kind, key: picked.key }]);
+          }}
+        >
+          <option value="">+ Add a level or quest it needs…</option>
+          {available.map((c) => (
+            <option key={`${c.kind}:${c.key}`} value={`${c.kind}:${c.key}`}>
+              {c.label}
+            </option>
+          ))}
+        </select>
+      ) : (
+        requires.length === 0 && <p className="mono-note">NOTHING ABOVE THIS QUEST TO REQUIRE YET</p>
+      )}
+    </div>
+  );
+}
+
 function MilestoneEditor({
   m,
   index,
   count,
   afterCount,
+  choices,
+  labels,
   onChange,
   onMove,
   onRemove,
@@ -64,6 +129,9 @@ function MilestoneEditor({
   count: number;
   /** A count quest sits above this one on the ladder, so it can carry on from it. */
   afterCount: boolean;
+  /** Levels and quests this quest may require. */
+  choices: RequirementChoice[];
+  labels: Map<string, string>;
   onChange: (m: MilestoneDraft) => void;
   onMove: (dir: -1 | 1) => void;
   onRemove: () => void;
@@ -150,6 +218,7 @@ function MilestoneEditor({
           )}
         </div>
       )}
+      <RequiresEditor n={n} requires={m.requires} choices={choices} labels={labels} onChange={(requires) => onChange({ ...m, requires })} />
     </div>
   );
 }
@@ -261,6 +330,20 @@ export function LadderEditor({
     afterCount.set(m.key, seenCount);
     if (m.evidenceType === 'count') seenCount = true;
   }
+  const labels = new Map<string, string>();
+  const all: RequirementChoice[] = [];
+  levels.forEach((l, li) => {
+    const level: RequirementChoice = { kind: 'level', key: l.key, label: `Level ${li + 1} · ${l.name.trim() || 'Unnamed'} (whole level)` };
+    labels.set(l.key, level.label);
+    all.push(level);
+    for (const m of l.milestones) {
+      const quest: RequirementChoice = { kind: 'quest', key: m.key, label: `${m.title.trim() || 'Untitled quest'} · LV ${li + 1}` };
+      labels.set(m.key, quest.label);
+      all.push(quest);
+    }
+  });
+  const choicesFor = (li: number, mi: number): RequirementChoice[] => all.filter((c) => requirementAllowed(levels, li, mi, c));
+  const chained = levels.every((l, li) => li === 0 || l.milestones.every((m) => m.requires.some((r) => r.kind === 'level' && r.key === levels[li - 1].key)));
 
   return (
     <>
@@ -303,6 +386,8 @@ export function LadderEditor({
               index={mi}
               count={l.milestones.length}
               afterCount={afterCount.get(m.key) ?? false}
+              choices={choicesFor(li, mi)}
+              labels={labels}
               onChange={(next) => setLevel(li, { ...l, milestones: l.milestones.map((x, j) => (j === mi ? next : x)) })}
               onMove={(dir) => setLevel(li, { ...l, milestones: move(l.milestones, mi, mi + dir) })}
               onRemove={() => setLevel(li, { ...l, milestones: l.milestones.filter((_, j) => j !== mi) })}
@@ -317,6 +402,14 @@ export function LadderEditor({
       <button type="button" className="btn-outline btn-block" onClick={() => onChange([...levels, blankLevel()])}>
         + ADD LEVEL
       </button>
+      {levels.length > 1 && (
+        <div className="stack-sm">
+          <button type="button" className="btn-ghost btn-block" disabled={chained} onClick={() => onChange(requirePreviousLevels(levels))}>
+            {chained ? 'EACH LEVEL ALREADY REQUIRES THE ONE BEFORE' : 'MAKE EACH LEVEL REQUIRE THE ONE BEFORE'}
+          </button>
+          <p className="mono-note">LEVELS ARE OPEN BY DEFAULT. REQUIREMENTS ARE THE ONLY LOCKS.</p>
+        </div>
+      )}
     </>
   );
 }

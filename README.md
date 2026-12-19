@@ -91,7 +91,10 @@ All colors come from the tokens in `src/themes.ts`. To add a theme, add an entry
 | Theme | Chosen per device, not synced. Active cap and stall threshold are synced. |
 | Stall clock | Counts from the last rating or output, or from when the skill was last activated. Sessions don't reset it. |
 | "Keep" in the review | Hides the skill from *Needs a decision* for 7 days. The Home card still shows it as stalled. |
-| Mastered | Clearing every level offers *Mark mastered*; it is never automatic. |
+| Mastered | Clearing every quest offers *Mark mastered*; it is never automatic. |
+| Level order | Every level is open; you can log any quest. A quest can require earlier levels or quests, set in the editor, and stays locked until they are cleared. Requirements only point up the ladder, so they can't loop. *Make each level require the one before* restores strict order. Skills from before 1.2.0 keep their order: each quest needs the nearest level above it. |
+| Import | *+ New skill* and *New template* can import one skill ladder from a JSON file or pasted text ([format](docs/skill-import-format.md), [example](docs/skill-import-example.json); both can be copied or downloaded from Config). The format is strict: any mistake imports nothing and every mistake is listed. A valid file fills the editor as a preview; imported skills start on the wishlist. No export yet. |
+| Rank | Your rank is the highest level with every quest cleared, even if levels below it are still open; those show as *Skipped* and keep their progress. The next quest is the first open one from the bottom. |
 
 ## Versioning
 

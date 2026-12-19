@@ -1,8 +1,8 @@
 // Ladder templates: built-in rank sets, the gentle-start counter generator,
 // and conversions between templates, skills and editor drafts.
 
-import type { LevelDraft } from './actions';
-import type { PracticeUnit, Skill, TemplateBody } from './types';
+import { withoutBrokenRequirements, type LevelDraft, type RequirementDraft } from './actions';
+import type { PracticeUnit, Skill, TemplateBody, TemplateRequirement } from './types';
 
 export interface RankSet {
   key: string;
@@ -123,24 +123,44 @@ export function rankLadder(set: RankSet, counter: { goal: number; steps: number 
       const target = targets[next];
       const carry = next > 0;
       next += 1;
-      return { key: newKey(), title: `${set.stems[li]} ${roman(k + 1)}`, description: '', evidenceType: 'count' as const, criterion: '', target, carry };
+      return { key: newKey(), title: `${set.stems[li]} ${roman(k + 1)}`, description: '', evidenceType: 'count' as const, criterion: '', target, carry, requires: [] };
     });
     return { key: newKey(), name, description: set.descriptions[li], milestones };
   });
 }
 
-/** Fresh editor levels from a saved template. */
+/** Fresh editor levels from a saved template, requirements included. */
 export function templateLadder(body: TemplateBody, newKey: () => string): LevelDraft[] {
-  return body.levels.map((l) => ({
-    key: newKey(),
+  const keys = body.levels.map((l) => ({ level: newKey(), quests: l.quests.map(() => newKey()) }));
+  const toDraft = (r: TemplateRequirement): RequirementDraft[] => {
+    const key = r.kind === 'level' ? keys[r.level]?.level : keys[r.level]?.quests[r.quest];
+    return key ? [{ kind: r.kind, key }] : [];
+  };
+  return body.levels.map((l, li) => ({
+    key: keys[li].level,
     name: l.name,
     description: l.description,
-    milestones: l.quests.map((q) => ({ key: newKey(), ...q })),
+    milestones: l.quests.map((q, qi) => ({ key: keys[li].quests[qi], ...q, requires: q.requires.flatMap(toDraft) })),
   }));
 }
 
+/** Turns key-based requirements into positions, given each level's key and its quests' keys. */
+function positions(levels: { key: string; quests: string[] }[]): (r: { kind: 'level' | 'quest'; key: string }) => TemplateRequirement[] {
+  const at = new Map<string, TemplateRequirement>();
+  levels.forEach((l, li) => {
+    at.set(l.key, { kind: 'level', level: li });
+    l.quests.forEach((q, qi) => at.set(q, { kind: 'quest', level: li, quest: qi }));
+  });
+  return (r) => {
+    const p = at.get(r.key);
+    return p && p.kind === r.kind ? [p] : [];
+  };
+}
+
 /** What a template stores from editor levels: titles and settings, no ids. */
-export function bodyFromLevels(levels: LevelDraft[], practice: PracticeUnit, unit: string): TemplateBody {
+export function bodyFromLevels(drafts: LevelDraft[], practice: PracticeUnit, unit: string): TemplateBody {
+  const levels = withoutBrokenRequirements(drafts);
+  const toPos = positions(levels.map((l) => ({ key: l.key, quests: l.milestones.map((m) => m.key) })));
   return {
     practice,
     unit: unit.trim(),
@@ -154,6 +174,7 @@ export function bodyFromLevels(levels: LevelDraft[], practice: PracticeUnit, uni
         criterion: m.criterion.trim(),
         target: m.target,
         carry: m.carry,
+        requires: m.requires.flatMap(toPos),
       })),
     })),
   };
@@ -161,13 +182,22 @@ export function bodyFromLevels(levels: LevelDraft[], practice: PracticeUnit, uni
 
 /** A template copied from a skill as it is now; progress is left behind. */
 export function bodyFromSkill(skill: Skill): TemplateBody {
+  const toPos = positions(skill.levels.map((l) => ({ key: l.id, quests: l.milestones.map((m) => m.id) })));
   return {
     practice: skill.practice,
     unit: skill.unit,
     levels: skill.levels.map((l) => ({
       name: l.name,
       description: l.description,
-      quests: l.milestones.map((m) => ({ title: m.title, description: m.description, evidenceType: m.evidenceType, criterion: m.criterion, target: m.target, carry: m.carry })),
+      quests: l.milestones.map((m) => ({
+        title: m.title,
+        description: m.description,
+        evidenceType: m.evidenceType,
+        criterion: m.criterion,
+        target: m.target,
+        carry: m.carry,
+        requires: m.requires.flatMap((r) => toPos({ kind: r.kind, key: r.id })),
+      })),
     })),
   };
 }

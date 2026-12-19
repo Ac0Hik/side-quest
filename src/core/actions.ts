@@ -3,7 +3,13 @@
 // fields on two devices merge without a conflict.
 
 import { COUNT_MAX, normalizeTags, RATING_MAX, RATING_MIN } from './reducer';
-import type { EventDraft, EvidenceType, PracticeUnit, Skill, SkillState } from './types';
+import type { EventDraft, EvidenceType, PracticeUnit, Requirement, Skill, SkillState } from './types';
+
+/** A requirement in the editor: points at a level's or quest's draft key. */
+export interface RequirementDraft {
+  kind: 'level' | 'quest';
+  key: string;
+}
 
 export interface MilestoneDraft {
   /** Set for milestones that already exist. */
@@ -17,6 +23,7 @@ export interface MilestoneDraft {
   target: number;
   /** Count quests: start from the previous count quest's total. */
   carry: boolean;
+  requires: RequirementDraft[];
 }
 
 export interface LevelDraft {
@@ -70,9 +77,55 @@ export function draftFromSkill(skill: Skill): SkillDraft {
         criterion: m.criterion,
         target: m.target,
         carry: m.carry,
+        // Saved skills use ids as draft keys, so requirements map straight across.
+        requires: m.requires.map((r) => ({ kind: r.kind, key: r.id })),
       })),
     })),
   };
+}
+
+/**
+ * Whether `r` may be required by the quest at `li`/`mi`: a level above it, or a
+ * quest before it on the ladder. That rule keeps requirements from ever looping.
+ */
+export function requirementAllowed(levels: LevelDraft[], li: number, mi: number, r: RequirementDraft): boolean {
+  if (r.kind === 'level') {
+    const at = levels.findIndex((l) => l.key === r.key);
+    return at !== -1 && at < li;
+  }
+  for (const [j, l] of levels.entries()) {
+    const k = l.milestones.findIndex((m) => m.key === r.key);
+    if (k !== -1) return j < li || (j === li && k < mi);
+  }
+  return false;
+}
+
+/** Requirements that a move or removal left pointing nowhere valid; saving drops them. */
+export function brokenRequirements(levels: LevelDraft[]): number {
+  let n = 0;
+  levels.forEach((l, li) => l.milestones.forEach((m, mi) => (n += m.requires.filter((r) => !requirementAllowed(levels, li, mi, r)).length)));
+  return n;
+}
+
+export function withoutBrokenRequirements(levels: LevelDraft[]): LevelDraft[] {
+  return levels.map((l, li) => ({
+    ...l,
+    milestones: l.milestones.map((m, mi) => ({ ...m, requires: m.requires.filter((r) => requirementAllowed(levels, li, mi, r)) })),
+  }));
+}
+
+/** Every quest also needs the level right above its own, as ladders worked before dependencies. */
+export function requirePreviousLevels(levels: LevelDraft[]): LevelDraft[] {
+  return levels.map((l, li) => {
+    if (li === 0) return l;
+    const key = levels[li - 1].key;
+    return {
+      ...l,
+      milestones: l.milestones.map((m) =>
+        m.requires.some((r) => r.kind === 'level' && r.key === key) ? m : { ...m, requires: [...m.requires, { kind: 'level', key }] },
+      ),
+    };
+  });
 }
 
 /** First problem that blocks saving, or null. */
@@ -128,12 +181,22 @@ export function diffSkill(
 
   const oldLevels = new Map((existing?.levels ?? []).map((l) => [l.id, l]));
   const keptLevels = new Set<string>();
+  // Draft key → saved id, filled in ladder order; requirements only point back, so they are always known.
+  const idOf = new Map<string, string>();
+  // Older quests whose requirements still follow the ladder, for pinning if the ladder's shape changes.
+  const unpinned: EventDraft[] = [];
+  const requiresOf = (md: MilestoneDraft): Requirement[] =>
+    md.requires.flatMap((r) => {
+      const id = idOf.get(r.key);
+      return id ? [{ kind: r.kind, id }] : [];
+    });
 
-  draft.levels.forEach((ld, li) => {
+  withoutBrokenRequirements(draft.levels).forEach((ld, li) => {
     const lname = ld.name.trim();
     const ldesc = ld.description.trim();
     const old = ld.id ? oldLevels.get(ld.id) : undefined;
     const levelId = old?.id ?? newId();
+    idOf.set(ld.key, levelId);
     if (!old) {
       out.push({ type: 'level.create', p: { levelId, skillId, name: lname, description: ldesc, order: li } });
     } else {
@@ -150,14 +213,18 @@ export function diffSkill(
       const description = md.description.trim();
       const criterion = md.criterion.trim();
       const oldM = md.id ? oldMs.get(md.id) : undefined;
+      const requires = requiresOf(md);
       if (!oldM) {
+        const milestoneId = newId();
+        idOf.set(md.key, milestoneId);
         out.push({
           type: 'milestone.create',
-          p: { milestoneId: newId(), levelId, title, description, evidenceType: md.evidenceType, criterion, target: md.target, order: mi, carry: md.carry },
+          p: { milestoneId, levelId, title, description, evidenceType: md.evidenceType, criterion, target: md.target, order: mi, carry: md.carry, requires },
         });
         return;
       }
       const milestoneId = oldM.id;
+      idOf.set(md.key, milestoneId);
       keptMs.add(milestoneId);
       if (title !== oldM.title) out.push({ type: 'milestone.set', p: { milestoneId, field: 'title', value: title } });
       if (description !== oldM.description) {
@@ -172,6 +239,9 @@ export function diffSkill(
       if (md.target !== oldM.target) out.push({ type: 'milestone.set', p: { milestoneId, field: 'target', value: md.target } });
       if (mi !== oldM.order) out.push({ type: 'milestone.set', p: { milestoneId, field: 'order', value: mi } });
       if (md.carry !== oldM.carry) out.push({ type: 'milestone.set', p: { milestoneId, field: 'carry', value: md.carry } });
+      const set: EventDraft = { type: 'milestone.set', p: { milestoneId, field: 'requires', value: requires } };
+      if (JSON.stringify(requires) !== JSON.stringify(oldM.requires)) out.push(set);
+      else if (!oldM.requiresSet) unpinned.push(set);
     });
     for (const m of old?.milestones ?? []) {
       if (!keptMs.has(m.id)) out.push({ type: 'milestone.delete', p: { milestoneId: m.id } });
@@ -181,6 +251,18 @@ export function diffSkill(
   for (const l of existing?.levels ?? []) {
     if (!keptLevels.has(l.id)) out.push({ type: 'level.delete', p: { levelId: l.id } });
   }
+
+  // An older quest needs the nearest level above it with quests. If levels or
+  // quests come and go or move, write that down so it stays what the editor showed.
+  const reshaped = out.some(
+    (d) =>
+      d.type === 'level.create' ||
+      d.type === 'level.delete' ||
+      d.type === 'milestone.create' ||
+      d.type === 'milestone.delete' ||
+      (d.type === 'level.set' && d.p.field === 'order'),
+  );
+  if (reshaped) out.push(...unpinned);
 
   return { skillId, drafts: out };
 }

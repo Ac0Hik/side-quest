@@ -742,6 +742,11 @@ textarea:focus-visible {
   color: var(--dim);
 }
 
+.level-status.skipped,
+.level-status.open {
+  color: var(--muted);
+}
+
 .level-desc {
   padding-bottom: 6px;
   font-size: 13px;
@@ -1379,6 +1384,35 @@ a.row-card.row-main {
   gap: 12px;
   padding: 12px 0 4px 14px;
   border-left: 2px solid var(--xp-off);
+}
+
+.import-errors {
+  margin: 8px 0 0;
+  padding-left: 18px;
+}
+
+.req-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.req-chip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 4px 4px 10px;
+  border: 1px solid var(--edge);
+  font-size: 14px;
+}
+
+.req-chip.broken {
+  border-style: dashed;
+  color: var(--dim);
 }
 
 .ed-head {

@@ -5,6 +5,7 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { App } from '../src/App';
+import { IMPORT_EXAMPLE } from '../src/core/importer';
 import { buildSyncFile } from '../src/core/log';
 import { Device, seedSpanish } from './helpers';
 
@@ -139,7 +140,7 @@ describe('app', () => {
 
     await user.click(screen.getByRole('link', { name: 'Spanish' }));
     expect(await screen.findByText('SELF-RATING · Last 5/10 · clears at 7/10')).toBeTruthy();
-    expect(screen.getByText('Level 1 of 1 · 0 of 2 quests cleared')).toBeTruthy();
+    expect(screen.getByText('No level cleared yet · 0 of 2 quests cleared')).toBeTruthy();
   });
 
   it('count skill with a count quest: logs add up, feed practice, and clear the quest', async () => {
@@ -197,7 +198,7 @@ describe('app', () => {
   it('create a skill, log a low rating, then clear both quests: quest cleared, then mastered', async () => {
     const user = await start();
     await createSpanish(user);
-    expect(screen.getByText('Level 1 of 1 · 0 of 2 quests cleared')).toBeTruthy();
+    expect(screen.getByText('No level cleared yet · 0 of 2 quests cleared')).toBeTruthy();
     expect(screen.getByText('SELF-RATING · Clears at 7/10')).toBeTruthy();
 
     // Home → skill → LOG is the 2-tap path; we are already on the skill.
@@ -214,7 +215,7 @@ describe('app', () => {
     await user.click(await screen.findByRole('button', { name: 'Rate 8 out of 10' }));
     await user.click(screen.getByRole('button', { name: 'Save' }));
     expect(await screen.findByText('Quest cleared')).toBeTruthy();
-    expect(await screen.findByText('Level 1 of 1 · 1 of 2 quests cleared')).toBeTruthy();
+    expect(await screen.findByText('No level cleared yet · 1 of 2 quests cleared')).toBeTruthy();
     expect(screen.getByText('SELF-RATING · Rated 8/10')).toBeTruthy();
 
     // Second quest is output: needs a link or note.
@@ -239,6 +240,99 @@ describe('app', () => {
     await screen.findByRole('heading', { name: 'Weekly review' });
     expect(within(screen.getByText('PROGRESS LOGS').parentElement!).getByText('3')).toBeTruthy();
     expect(within(screen.getByText('QUESTS CLEARED').parentElement!).getByText('2')).toBeTruthy();
+  });
+
+  it('quests can require earlier levels; everything else is open, and clearing a high level first skips the ones below', async () => {
+    const user = await start();
+    await user.click(screen.getByRole('link', { name: '+ NEW SKILL' }));
+    await user.type(await screen.findByLabelText('NAME'), 'Chess');
+    for (const [n, level, quest] of [
+      [1, 'Rank E', 'Learn the moves'],
+      [2, 'Rank D', 'Win a game'],
+      [3, 'Rank S', 'Beat a master'],
+    ] as const) {
+      await user.click(screen.getByRole('button', { name: '+ ADD LEVEL' }));
+      await user.type(screen.getByLabelText(`LEVEL ${n}`), level);
+      await user.click(screen.getByRole('button', { name: `+ ADD QUEST TO LEVEL ${n}` }));
+      await user.type(screen.getAllByLabelText('QUEST 1')[n - 1], quest);
+    }
+    // Only levels above and quests before can be picked.
+    const pick = screen.getAllByRole('combobox', { name: 'Add a requirement to quest 1' });
+    expect(pick).toHaveLength(2);
+    expect(within(pick[0]).getAllByRole('option').map((o) => o.textContent)).toEqual([
+      '+ Add a level or quest it needs…',
+      'Level 1 · Rank E (whole level)',
+      'Learn the moves · LV 1',
+    ]);
+    await user.selectOptions(pick[0], 'Level 1 · Rank E (whole level)');
+    expect(screen.getByRole('button', { name: 'Remove requirement Level 1 · Rank E (whole level)' })).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await screen.findByRole('heading', { name: 'Chess' });
+
+    expect(screen.getByText('LOCKED · NEEDS LV 1 · Rank E')).toBeTruthy();
+    expect(screen.getByText('LOCKED')).toBeTruthy();
+    // Rank S has no requirements, so it can be logged straight away.
+    await user.click(screen.getByRole('button', { name: /Beat a master/ }));
+    await user.click(screen.getByRole('link', { name: 'LOG THIS QUEST' }));
+    await user.type(await screen.findByLabelText('NOTE'), 'Beat my coach');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText('Rank up · Rank S')).toBeTruthy();
+    expect(await screen.findByText('Reached LV 3 · Rank S · 1 of 3 quests cleared')).toBeTruthy();
+    expect(screen.getAllByText('SKIPPED')).toHaveLength(2);
+
+    // A locked quest offers no way to log it.
+    const locked = document.querySelectorAll('.quest')[1].querySelector('.quest-main') as HTMLElement;
+    await user.click(locked);
+    expect(screen.queryByRole('link', { name: 'LOG THIS QUEST' })).toBeNull();
+
+    // Making each level require the one before is one click in the editor.
+    await user.click(screen.getByRole('link', { name: 'EDIT SKILL & LADDER' }));
+    await user.click(await screen.findByRole('button', { name: 'MAKE EACH LEVEL REQUIRE THE ONE BEFORE' }));
+    expect(screen.getByRole('button', { name: 'EACH LEVEL ALREADY REQUIRES THE ONE BEFORE' })).toBeTruthy();
+  });
+
+  it('imports a skill file into the editor as a preview, refusing files with mistakes', async () => {
+    const user = await start();
+    await user.click(screen.getByRole('link', { name: '+ NEW SKILL' }));
+    await user.click(await screen.findByRole('button', { name: 'IMPORT FROM FILE OR TEXT' }));
+    const box = screen.getByLabelText('OR PASTE IT HERE');
+
+    await user.click(box);
+    await user.paste(IMPORT_EXAMPLE.replace('"carry": true', '"carry": "yes"'));
+    await user.click(screen.getByRole('button', { name: 'IMPORT TEXT' }));
+    expect(screen.getByText('Level 2, quest 1: "carry" must be true or false')).toBeTruthy();
+    expect((screen.getByLabelText('NAME') as HTMLInputElement).value).toBe('');
+
+    await user.clear(box);
+    await user.paste(IMPORT_EXAMPLE);
+    await user.click(screen.getByRole('button', { name: 'IMPORT TEXT' }));
+    expect((screen.getByLabelText('NAME') as HTMLInputElement).value).toBe('Chess');
+    expect((screen.getByLabelText('LEVEL 3') as HTMLInputElement).value).toBe('Rank S');
+    expect(screen.getByRole('button', { name: 'Remove requirement Learn how every piece moves · LV 1' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'WISHLIST' }).getAttribute('aria-pressed')).toBe('true');
+
+    // It can be changed before saving, and lands on the wishlist.
+    await user.clear(screen.getByLabelText('NAME'));
+    await user.type(screen.getByLabelText('NAME'), 'Club chess');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText('Club chess parked')).toBeTruthy();
+    expect(await screen.findByText('Club chess')).toBeTruthy();
+  });
+
+  it('imports the same file as a template; the format guide is always in Config', async () => {
+    const user = await start();
+    await user.click(screen.getByRole('link', { name: 'CONFIG' }));
+    await user.click(await screen.findByRole('button', { name: 'Copy format guide' }));
+    expect(await navigator.clipboard.readText()).toMatch(/^# Skill import format/);
+    expect(screen.getByRole('button', { name: 'Download example file' })).toBeTruthy();
+    await user.click(await screen.findByRole('link', { name: '+ NEW TEMPLATE' }));
+    await user.click(await screen.findByRole('button', { name: 'IMPORT FROM FILE OR TEXT' }));
+    await user.click(screen.getByLabelText('OR PASTE IT HERE'));
+    await user.paste(IMPORT_EXAMPLE);
+    await user.click(screen.getByRole('button', { name: 'IMPORT TEXT' }));
+    expect((screen.getByLabelText('TEMPLATE NAME') as HTMLInputElement).value).toBe('Chess');
+    await user.click(screen.getByRole('button', { name: 'Save template' }));
+    expect(await screen.findByText('Chess added to templates')).toBeTruthy();
   });
 
   it('data survives a reload', async () => {

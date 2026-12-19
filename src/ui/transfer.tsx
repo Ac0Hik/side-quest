@@ -14,15 +14,13 @@ function fileName(file: SyncFile): string {
 }
 
 /** On a phone, open the share sheet (AirDrop, Files, iCloud); elsewhere, download. */
-async function saveFile(file: SyncFile): Promise<void> {
-  const name = fileName(file);
-  const json = JSON.stringify(file);
+export async function saveText(name: string, text: string, type: string, title: string): Promise<void> {
   const isTouch = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
   if (isTouch && typeof navigator.share === 'function' && typeof navigator.canShare === 'function') {
-    const shareFile = new File([json], name, { type: 'application/json' });
+    const shareFile = new File([text], name, { type });
     if (navigator.canShare({ files: [shareFile] })) {
       try {
-        await navigator.share({ files: [shareFile], title: 'Skill Tracker sync file' });
+        await navigator.share({ files: [shareFile], title });
         return;
       } catch (e) {
         if (e instanceof DOMException && e.name === 'AbortError') return;
@@ -30,7 +28,7 @@ async function saveFile(file: SyncFile): Promise<void> {
       }
     }
   }
-  const url = URL.createObjectURL(new Blob([json], { type: 'application/json' }));
+  const url = URL.createObjectURL(new Blob([text], { type }));
   const a = document.createElement('a');
   a.href = url;
   a.download = name;
@@ -38,6 +36,10 @@ async function saveFile(file: SyncFile): Promise<void> {
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
+
+function saveFile(file: SyncFile): Promise<void> {
+  return saveText(fileName(file), JSON.stringify(file), 'application/json', 'Skill Tracker sync file');
 }
 
 export function TransferButtons({ exportLabel, importLabel }: { exportLabel: string; importLabel: string }) {

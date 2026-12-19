@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { dayKey, dayToAt, duration, plural, practiceAmount, relativeDay, safeUrl, shortDate } from '../core/format';
 import { COUNT_MAX, MINUTES_MAX } from '../core/reducer';
-import { allEvidence, practiceTotal, progress } from '../core/selectors';
+import { allEvidence, levelCleared, practiceTotal, progress, requirementLabel, unmetRequirements } from '../core/selectors';
 import { bodyFromSkill } from '../core/templates';
 import type { Evidence, EventDraft, Milestone, Skill, SkillState } from '../core/types';
 import { newId } from '../store/db';
@@ -97,7 +97,8 @@ function RatingTrend({ m }: { m: Milestone }) {
   );
 }
 
-function QuestRow({ m, isNext, canLog, locked }: { m: Milestone; isNext: boolean; canLog: boolean; locked: boolean }) {
+/** `needs` lists what still locks the quest; empty when it can be logged. */
+function QuestRow({ m, isNext, canLog, needs }: { m: Milestone; isNext: boolean; canLog: boolean; needs: string[] }) {
   const { dispatch } = useStore();
   const flash = useToast();
   const [open, setOpen] = useState(false);
@@ -112,6 +113,7 @@ function QuestRow({ m, isNext, canLog, locked }: { m: Milestone; isNext: boolean
             <span className={m.done || isNext ? 'quest-title' : 'quest-title dim'}>{m.title}</span>
             {m.description && !open && <span className="quest-desc">{m.description}</span>}
             <span className="quest-meta">{milestoneMeta(m)}</span>
+            {needs.length > 0 && <span className="quest-meta">LOCKED · NEEDS {needs.join(', ')}</span>}
           </span>
         </button>
         {isNext && canLog && (
@@ -136,7 +138,7 @@ function QuestRow({ m, isNext, canLog, locked }: { m: Milestone; isNext: boolean
               ))}
             </ul>
           ) : (
-            <p className="muted small">{locked ? 'Locked until the levels before it are cleared.' : 'Nothing logged yet.'}</p>
+            <p className="muted small">{needs.length > 0 ? `Locked until ${needs.join(', ')} ${needs.length === 1 ? 'is' : 'are'} cleared.` : 'Nothing logged yet.'}</p>
           )}
           <div className="btn-row">
             {!m.done && canLog && !isNext && (
@@ -285,11 +287,12 @@ export function SkillDetail({ id }: { id: string }) {
     void dispatch([{ type: 'skill.set', p: { skillId: skill.id, field: 'state', value } }]).then(() => flash(toast));
   };
 
+  const quests = skill.levels.reduce((n, l) => n + l.milestones.length, 0);
   const summary = p.complete
     ? 'Every level cleared'
     : p.empty
       ? 'No quests yet. Build the ladder to start.'
-      : `Level ${p.li + 1} of ${skill.levels.length} · ${p.done} of ${p.total} quests cleared`;
+      : `${p.rankLevel ? `Reached LV ${p.rank + 1} · ${p.rankLevel.name}` : 'No level cleared yet'} · ${quests - p.left} of ${quests} quests cleared`;
 
   return (
     <div className="stack narrow">
@@ -321,9 +324,14 @@ export function SkillDetail({ id }: { id: string }) {
       )}
 
       {skill.levels.map((lv, i) => {
-        const reached = i < p.li;
-        const current = i === p.li && !p.empty;
-        const locked = i > p.li;
+        const needs = new Map(lv.milestones.map((m) => [m.id, m.done ? [] : unmetRequirements(skill, m).map((r) => requirementLabel(skill, r))]));
+        const open = lv.milestones.filter((m) => !m.done);
+        const cleared = levelCleared(lv);
+        // Below your rank but not cleared: you jumped past it. Its quests stay open.
+        const skipped = !cleared && open.length > 0 && i < p.rank;
+        const current = i === p.li && !p.empty && !p.complete;
+        const locked = open.length > 0 && open.every((m) => needs.get(m.id)!.length > 0);
+        const status = cleared ? 'cleared' : skipped ? 'skipped' : current ? 'current' : locked ? 'locked' : open.length > 0 ? 'open' : null;
         return (
           <section key={lv.id} className={current ? 'cut cut-14 level current' : 'cut cut-14 level'}>
             <div className="cut-inner cut-14 level-inner">
@@ -331,15 +339,11 @@ export function SkillDetail({ id }: { id: string }) {
                 <h2 className={locked ? 'level-name dim' : 'level-name'}>
                   LV {i + 1} · {lv.name}
                 </h2>
-                {!p.empty && (
-                  <span className={reached ? 'level-status cleared' : current ? 'level-status current' : 'level-status locked'}>
-                    {reached ? 'CLEARED' : current ? 'CURRENT' : 'LOCKED'}
-                  </span>
-                )}
+                {status && <span className={`level-status ${status}`}>{status.toUpperCase()}</span>}
               </div>
               {lv.description && <p className="level-desc">{lv.description}</p>}
               {lv.milestones.map((m) => (
-                <QuestRow key={m.id} m={m} isNext={m === p.next} canLog={current && isActive} locked={locked} />
+                <QuestRow key={m.id} m={m} isNext={m === p.next} canLog={isActive && needs.get(m.id)!.length === 0} needs={needs.get(m.id)!} />
               ))}
               {lv.milestones.length === 0 && <p className="muted small level-empty">No quests in this level yet.</p>}
             </div>

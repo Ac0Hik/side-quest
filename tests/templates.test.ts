@@ -84,7 +84,7 @@ describe('my templates', () => {
   const body: TemplateBody = {
     practice: 'count',
     unit: 'moves',
-    levels: [{ name: 'Novice', description: 'Basics', quests: [{ title: 'Front lever', description: 'Hold it level', evidenceType: 'output', criterion: '5s hold', target: 7, carry: false }] }],
+    levels: [{ name: 'Novice', description: 'Basics', quests: [{ title: 'Front lever', description: 'Hold it level', evidenceType: 'output', criterion: '5s hold', target: 7, carry: false, requires: [] }] }],
   };
 
   it('are created, renamed, rewritten and deleted through events, and sync', () => {
@@ -121,7 +121,7 @@ describe('my templates', () => {
     const src = d.state.skills[0];
     d.do({ type: 'milestone.count', p: { milestoneId: src.levels[0].milestones[0].id, amount: 5, note: '' } });
     const tpl = bodyFromSkill(d.state.skills[0]);
-    expect(tpl.levels[0].quests[0]).toEqual({ title: 'Novice I', description: '', evidenceType: 'count', criterion: '', target: 1, carry: false });
+    expect(tpl.levels[0].quests[0]).toEqual({ title: 'Novice I', description: '', evidenceType: 'count', criterion: '', target: 1, carry: false, requires: [] });
     expect(tpl).toMatchObject({ practice: 'count', unit: 'books' });
 
     d.do({ type: 'template.create', p: { templateId: 't', name: 'Books ladder', body: tpl } });

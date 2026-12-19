@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { dayKey, dayToAt, safeUrl } from '../core/format';
 import { COUNT_MAX, MINUTES_MAX, RATING_MAX, RATING_MIN } from '../core/reducer';
-import { findMilestone, progress } from '../core/selectors';
+import { findMilestone, progress, requirementLabel, unmetRequirements } from '../core/selectors';
 import type { EventDraft } from '../core/types';
 import { useStore } from '../store/store';
 import { BackLink, DayField, Empty } from '../ui/bits';
@@ -39,6 +39,15 @@ export function LogProgress({ id }: { id: string }) {
     );
   }
   const { skill, milestone: m } = found;
+  const needs = unmetRequirements(skill, m);
+  if (needs.length > 0 && !saving) {
+    return (
+      <div className="stack narrow">
+        <BackLink to={{ name: 'skill', id: skill.id }}>{skill.name}</BackLink>
+        <Empty>This quest is locked. It needs {needs.map((r) => requirementLabel(skill, r)).join(', ')} cleared first.</Empty>
+      </div>
+    );
+  }
   const isRating = m.evidenceType === 'rating';
   const isCount = m.evidenceType === 'count';
   // On a time skill a quest log can carry how long it took, which counts as practice.
@@ -100,7 +109,7 @@ export function LogProgress({ id }: { id: string }) {
         levels: skill.levels.map((l) => ({ ...l, milestones: l.milestones.map((x) => (x.id === m.id ? { ...x, done: true } : x)) })),
       });
       if (after.complete) msg = 'Skill mastered';
-      else if (after.li > before.li) msg = `Level up · ${after.level!.name}`;
+      else if (after.rank > before.rank) msg = `Rank up · ${after.rankLevel!.name}`;
       else msg = 'Quest cleared';
     }
 
