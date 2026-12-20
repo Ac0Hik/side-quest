@@ -57,7 +57,7 @@ Tap a skill on **QUESTS** to open it. You'll see:
 - **Each level**, marked *CLEARED*, *CURRENT*, *OPEN*, *SKIPPED* or *LOCKED*.
 - **The next quest**, with a **LOG** button. It's the first open quest from the bottom of the ladder.
 
-Tap any quest to open it: its description, what clears it, everything logged on it, and (for ratings) a trend line. To log a quest that isn't the next one, open it and tap **LOG THIS QUEST**.
+Tap any quest to open it: its description, what clears it, everything logged on it, and (for ratings) a trend line. Tapping also **highlights** it in place of the next quest on its level, and the **LOG** button moves to it, so that's how you log any quest. Cleared and locked quests highlight too, without a LOG button. Other levels keep their default highlight.
 
 ### Log progress
 

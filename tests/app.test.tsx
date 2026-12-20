@@ -276,19 +276,25 @@ describe('app', () => {
 
     expect(screen.getByText('LOCKED · NEEDS LV 1 · Rank E')).toBeTruthy();
     expect(screen.getByText('LOCKED')).toBeTruthy();
-    // Rank S has no requirements, so it can be logged straight away.
+    // Rank S has no requirements, so it can be logged straight away: tapping it
+    // highlights it and moves the LOG button to it; other levels keep their default.
+    const logLinks = () => screen.getAllByRole('link', { name: /^Log progress/ }).map((a) => a.getAttribute('aria-label'));
+    expect(logLinks()).toEqual(['Log progress: Learn the moves']);
     await user.click(screen.getByRole('button', { name: /Beat a master/ }));
-    await user.click(screen.getByRole('link', { name: 'LOG THIS QUEST' }));
+    expect(logLinks()).toEqual(['Log progress: Learn the moves', 'Log progress: Beat a master']);
+    expect(screen.queryByRole('link', { name: 'LOG THIS QUEST' })).toBeNull();
+    await user.click(screen.getByRole('link', { name: 'Log progress: Beat a master' }));
     await user.type(await screen.findByLabelText('NOTE'), 'Beat my coach');
     await user.click(screen.getByRole('button', { name: 'Save' }));
     expect(await screen.findByText('Rank up · Rank S')).toBeTruthy();
     expect(await screen.findByText('Reached LV 3 · Rank S · 1 of 3 quests cleared')).toBeTruthy();
     expect(screen.getAllByText('SKIPPED')).toHaveLength(2);
 
-    // A locked quest offers no way to log it.
-    const locked = document.querySelectorAll('.quest')[1].querySelector('.quest-main') as HTMLElement;
-    await user.click(locked);
-    expect(screen.queryByRole('link', { name: 'LOG THIS QUEST' })).toBeNull();
+    // A locked quest is highlighted when tapped, but offers no way to log it.
+    const locked = document.querySelectorAll('.quest')[1];
+    await user.click(locked.querySelector('.quest-main') as HTMLElement);
+    expect(locked.querySelector('.quest-title')!.classList.contains('dim')).toBe(false);
+    expect(locked.querySelector('.btn-log')).toBeNull();
 
     // Making each level require the one before is one click in the editor.
     await user.click(screen.getByRole('link', { name: 'EDIT SKILL & LADDER' }));

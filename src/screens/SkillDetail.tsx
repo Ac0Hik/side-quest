@@ -97,26 +97,50 @@ function RatingTrend({ m }: { m: Milestone }) {
   );
 }
 
-/** `needs` lists what still locks the quest; empty when it can be logged. */
-function QuestRow({ m, isNext, canLog, needs }: { m: Milestone; isNext: boolean; canLog: boolean; needs: string[] }) {
+/**
+ * `highlighted`: the quest in focus on its level, the next quest unless another
+ * was tapped. It carries the LOG button. `needs` lists what still locks the
+ * quest; empty when it can be logged.
+ */
+function QuestRow({
+  m,
+  highlighted,
+  canLog,
+  needs,
+  onSelect,
+}: {
+  m: Milestone;
+  highlighted: boolean;
+  canLog: boolean;
+  needs: string[];
+  onSelect: () => void;
+}) {
   const { dispatch } = useStore();
   const flash = useToast();
   const [open, setOpen] = useState(false);
-  const dot = m.done ? 'dot done' : isNext ? 'dot next' : 'dot';
+  const dot = m.done ? 'dot done' : highlighted ? 'dot next' : 'dot';
 
   return (
     <div className="quest">
       <div className="quest-row">
-        <button type="button" className="quest-main" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <button
+          type="button"
+          className="quest-main"
+          aria-expanded={open}
+          onClick={() => {
+            setOpen(!open);
+            onSelect();
+          }}
+        >
           <span className={dot} aria-hidden="true" />
           <span className="quest-text">
-            <span className={m.done || isNext ? 'quest-title' : 'quest-title dim'}>{m.title}</span>
+            <span className={m.done || highlighted ? 'quest-title' : 'quest-title dim'}>{m.title}</span>
             {m.description && !open && <span className="quest-desc">{m.description}</span>}
             <span className="quest-meta">{milestoneMeta(m)}</span>
             {needs.length > 0 && <span className="quest-meta">LOCKED · NEEDS {needs.join(', ')}</span>}
           </span>
         </button>
-        {isNext && canLog && (
+        {highlighted && !m.done && canLog && (
           <Link to={{ name: 'log', id: m.id }} className="btn-log" label={`Log progress: ${m.title}`}>
             LOG
           </Link>
@@ -141,11 +165,6 @@ function QuestRow({ m, isNext, canLog, needs }: { m: Milestone; isNext: boolean;
             <p className="muted small">{needs.length > 0 ? `Locked until ${needs.join(', ')} ${needs.length === 1 ? 'is' : 'are'} cleared.` : 'Nothing logged yet.'}</p>
           )}
           <div className="btn-row">
-            {!m.done && canLog && !isNext && (
-              <Link to={{ name: 'log', id: m.id }} className="btn-ghost">
-                LOG THIS QUEST
-              </Link>
-            )}
             {m.done && (
               <ConfirmButton
                 label="REOPEN"
@@ -258,6 +277,8 @@ export function SkillDetail({ id }: { id: string }) {
   const { state, dispatch } = useStore();
   const flash = useToast();
   const { activate, prompt } = useActivation();
+  // The last quest tapped; until then each level highlights its next quest.
+  const [selected, setSelected] = useState<string | null>(null);
   const skill = state.skills.find((s) => s.id === id);
 
   if (!skill) {
@@ -331,6 +352,8 @@ export function SkillDetail({ id }: { id: string }) {
         const skipped = !cleared && open.length > 0 && i < p.rank;
         const current = i === p.li && !p.empty && !p.complete;
         const locked = open.length > 0 && open.every((m) => needs.get(m.id)!.length > 0);
+        // A tapped quest takes the highlight on its level; other levels keep the default.
+        const selectedHere = lv.milestones.some((m) => m.id === selected);
         const status = cleared ? 'cleared' : skipped ? 'skipped' : current ? 'current' : locked ? 'locked' : open.length > 0 ? 'open' : null;
         return (
           <section key={lv.id} className={current ? 'cut cut-14 level current' : 'cut cut-14 level'}>
@@ -343,7 +366,14 @@ export function SkillDetail({ id }: { id: string }) {
               </div>
               {lv.description && <p className="level-desc">{lv.description}</p>}
               {lv.milestones.map((m) => (
-                <QuestRow key={m.id} m={m} isNext={m === p.next} canLog={isActive && needs.get(m.id)!.length === 0} needs={needs.get(m.id)!} />
+                <QuestRow
+                  key={m.id}
+                  m={m}
+                  highlighted={selectedHere ? m.id === selected : m === p.next}
+                  canLog={isActive && needs.get(m.id)!.length === 0}
+                  needs={needs.get(m.id)!}
+                  onSelect={() => setSelected(m.id)}
+                />
               ))}
               {lv.milestones.length === 0 && <p className="muted small level-empty">No quests in this level yet.</p>}
             </div>
