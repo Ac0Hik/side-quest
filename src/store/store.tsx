@@ -1,8 +1,9 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { buildSyncFile, parseSyncFile, type SyncFile } from '../core/log';
 import { replay } from '../core/reducer';
+import { photoIds } from '../core/selectors';
 import type { AppEvent, AppState, EventDraft } from '../core/types';
-import { appendDrafts, loadAll, mergeEvents, openDb, type Db } from './db';
+import { appendDrafts, loadAll, loadPhoto, markUploaded, mergeEvents, openDb, pendingPhotos, photoKeys, savePhoto, type Db, type NewPhoto } from './db';
 import { checkRepo, loadGithub, parseRepo, saveGithub, syncWithGithub, type GithubConfig } from './github';
 
 export interface Cloud {
@@ -21,7 +22,12 @@ export interface Store {
   lastSyncAt: number | null;
   /** Current time, refreshed every minute so "2 days ago" labels stay honest. */
   now: number;
-  dispatch: (drafts: EventDraft[]) => Promise<void>;
+  /** Save events, with any new photos they point at. */
+  dispatch: (drafts: EventDraft[], photos?: NewPhoto[]) => Promise<void>;
+  /** A photo on this device, or null if it has not arrived here. */
+  loadPhoto: (id: string) => Promise<Blob | null>;
+  /** Goes up whenever photos may have arrived, so missing ones are looked up again. */
+  photosVersion: number;
   /** Merge an exported file into this device. Throws an Error with a user-facing message. */
   importFile: (text: string) => Promise<{ added: number; conflicts: number }>;
   /** Snapshot of the whole log, ready to save as a file. */
@@ -59,6 +65,7 @@ export function StoreProvider({ children, fallback }: { children: ReactNode; fal
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
+  const [photosVersion, setPhotosVersion] = useState(0);
   const configRef = useRef<GithubConfig | null>(loadGithub());
   const [cloud, setCloud] = useState<Cloud>(() => {
     const c = configRef.current;
@@ -87,10 +94,20 @@ export function StoreProvider({ children, fallback }: { children: ReactNode; fal
           merge: async (incoming) => (await mergeEvents(db, incoming, Date.now())).length,
           load: async () => (await loadAll(db)).events,
           now: Date.now,
+          photos: {
+            pending: () => pendingPhotos(db),
+            uploaded: (id) => markUploaded(db, id),
+            missing: async () => {
+              const have = new Set(await photoKeys(db));
+              return photoIds(replay((await loadAll(db)).events)).filter((id) => !have.has(id));
+            },
+            save: (id, data) => savePhoto(db, id, data),
+          },
         });
         if (dbRef.current !== db) return;
         setLoaded(await loadAll(db));
         setNow(Date.now());
+        setPhotosVersion((v) => v + 1);
         channelRef.current?.postMessage('changed');
         if (configRef.current === config) setCloud((c) => ({ ...c, status: 'idle', error: null, lastAt: Date.now() }));
       } catch (e) {
@@ -110,7 +127,9 @@ export function StoreProvider({ children, fallback }: { children: ReactNode; fal
     const reload = async (): Promise<void> => {
       if (!dbRef.current) return;
       const snap = await loadAll(dbRef.current);
-      if (!cancelled) setLoaded(snap);
+      if (cancelled) return;
+      setLoaded(snap);
+      setPhotosVersion((v) => v + 1);
     };
     (async () => {
       try {
@@ -158,10 +177,10 @@ export function StoreProvider({ children, fallback }: { children: ReactNode; fal
     };
   }, []);
 
-  const dispatch = useCallback(async (drafts: EventDraft[]) => {
+  const dispatch = useCallback(async (drafts: EventDraft[], photos: NewPhoto[] = []) => {
     const db = dbRef.current;
     if (!db || drafts.length === 0) return;
-    await appendDrafts(db, drafts, Date.now());
+    await appendDrafts(db, drafts, Date.now(), photos);
     setLoaded(await loadAll(db));
     setNow(Date.now());
     channelRef.current?.postMessage('changed');
@@ -209,6 +228,8 @@ export function StoreProvider({ children, fallback }: { children: ReactNode; fal
     return { added: added.length, conflicts: replay(snap.events).conflicts.length };
   }, []);
 
+  const getPhoto = useCallback(async (id: string) => (dbRef.current ? loadPhoto(dbRef.current, id) : null), []);
+
   const exportFile = useCallback(async () => {
     const db = dbRef.current;
     if (!db) throw new Error('Storage is not ready yet.');
@@ -225,6 +246,8 @@ export function StoreProvider({ children, fallback }: { children: ReactNode; fal
     lastSyncAt: loaded.lastSyncAt,
     now,
     dispatch,
+    loadPhoto: getPhoto,
+    photosVersion,
     importFile,
     exportFile,
     cloud,

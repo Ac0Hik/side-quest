@@ -3,11 +3,16 @@
 
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../src/App';
 import { IMPORT_EXAMPLE } from '../src/core/importer';
 import { buildSyncFile } from '../src/core/log';
 import { Device, seedSpanish } from './helpers';
+
+// jsdom has no canvas or object URLs: photos pass through as picked.
+vi.mock('../src/ui/shrink', () => ({ shrinkPhoto: async (file: Blob) => file }));
+URL.createObjectURL = () => 'blob:photo';
+URL.revokeObjectURL = () => undefined;
 
 async function wipe(): Promise<void> {
   await new Promise<void>((resolve, reject) => {
@@ -221,7 +226,7 @@ describe('app', () => {
     // Second quest is output: needs a link or note.
     await user.click(screen.getByRole('link', { name: /^Log progress/ }));
     await user.click(await screen.findByRole('button', { name: 'Save' }));
-    expect(await screen.findByText('Add a link or note as proof')).toBeTruthy();
+    expect(await screen.findByText('Add a photo, link or note as proof')).toBeTruthy();
     await user.type(screen.getByLabelText('PROOF LINK'), 'example.com/video');
     await user.click(screen.getByRole('button', { name: 'Save' }));
     expect(await screen.findByText('Skill mastered')).toBeTruthy();
@@ -319,6 +324,45 @@ describe('app', () => {
     expect(await screen.findByText('Club chess')).toBeTruthy();
   });
 
+  it('imports more quests into a skill: copy its ladder, add a level, rename the flagged clash, save', async () => {
+    const user = await start();
+    await createSpanish(user);
+    await user.click(screen.getByRole('link', { name: 'EDIT SKILL & LADDER' }));
+    await user.click(await screen.findByRole('button', { name: 'COPY THIS LADDER' }));
+    expect(await screen.findByText('Ladder copied')).toBeTruthy();
+    const copied = JSON.parse(await navigator.clipboard.readText());
+    expect(copied.format).toBe('side-quest-quests/1');
+    expect(copied.levels[0].quests.map((q: { title: string }) => q.title)).toEqual(['Order food without English', 'Introduce myself on video']);
+
+    await user.click(screen.getByRole('button', { name: 'IMPORT QUESTS' }));
+    await user.click(screen.getByLabelText('OR PASTE IT HERE'));
+    await user.paste(
+      JSON.stringify({
+        format: 'side-quest-quests/1',
+        levels: [
+          { name: 'beginner', quests: [{ title: 'introduce MYSELF on video', type: 'output' }] },
+          { name: 'Conversational', quests: [{ title: 'Talk for 10 minutes', type: 'rating', requires: [{ level: 'Beginner', quest: 'Order food without English' }] }] },
+        ],
+      }),
+    );
+    await user.click(screen.getByRole('button', { name: 'IMPORT TEXT' }));
+    expect(await screen.findByText('Added 2 quests · rename 1 flagged')).toBeTruthy();
+    expect((screen.getByLabelText('LEVEL 2') as HTMLInputElement).value).toBe('Conversational');
+    expect(screen.getByRole('button', { name: 'Remove requirement Order food without English · LV 1' })).toBeTruthy();
+    expect(screen.getByText(/THIS LEVEL ALREADY HAS A QUEST WITH THIS TITLE/)).toBeTruthy();
+
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText('Rename 1 flagged quest: each title can appear once per level')).toBeTruthy();
+    const clash = screen.getByLabelText('QUEST 3') as HTMLInputElement;
+    await user.clear(clash);
+    await user.type(clash, 'Introduce my family on video');
+    expect(screen.queryByText(/THIS LEVEL ALREADY HAS A QUEST WITH THIS TITLE/)).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText('Skill saved')).toBeTruthy();
+    expect(await screen.findByText('Introduce my family on video')).toBeTruthy();
+    expect(screen.getByText('Talk for 10 minutes')).toBeTruthy();
+  });
+
   it('imports the same file as a template; the format guide is always in Config', async () => {
     const user = await start();
     await user.click(screen.getByRole('link', { name: 'CONFIG' }));
@@ -333,6 +377,45 @@ describe('app', () => {
     expect((screen.getByLabelText('TEMPLATE NAME') as HTMLInputElement).value).toBe('Chess');
     await user.click(screen.getByRole('button', { name: 'Save template' }));
     expect(await screen.findByText('Chess added to templates')).toBeTruthy();
+  });
+
+  it('a photo alone proves an output quest; it shows on the quest and can be removed in history', async () => {
+    const user = await start();
+    await createSpanish(user);
+    await user.click(screen.getByRole('link', { name: /^Log progress/ }));
+    await user.click(await screen.findByRole('button', { name: 'Rate 8 out of 10' }));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await screen.findByText('Quest cleared');
+
+    await user.click(screen.getByRole('link', { name: /^Log progress/ }));
+    expect(await screen.findByText('A PHOTO, A LINK OR A NOTE COUNTS AS PROOF')).toBeTruthy();
+    const photo = new File([new Uint8Array([0xff, 0xd8, 1])], 'proof.jpg', { type: 'image/jpeg' });
+    await user.upload(screen.getByLabelText('Add photo'), [photo, photo]);
+    expect(await screen.findByText('PHOTOS · 2')).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'Remove photo 2' }));
+    expect(screen.getByText('PHOTOS · 1')).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText('Skill mastered')).toBeTruthy();
+    expect(screen.getByText('OUTPUT · Photo proof')).toBeTruthy();
+
+    // The photo is on the quest, and opens full size.
+    await user.click(screen.getByRole('button', { name: /Introduce myself on video/ }));
+    await user.click(await screen.findByRole('button', { name: 'Open photo 1' }));
+    expect(screen.getByRole('dialog', { name: 'Photo' })).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'CLOSE' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+
+    // Removing the only proof is refused; swapping it for a note is fine.
+    await user.click(screen.getByRole('link', { name: /FULL HISTORY/ }));
+    await user.click(await screen.findByRole('button', { name: /Introduce myself on video/ }));
+    await user.click(screen.getByRole('button', { name: 'Remove photo 1' }));
+    await user.click(screen.getByRole('button', { name: 'SAVE FIX' }));
+    expect(await screen.findByText('Keep a photo, link or note as proof')).toBeTruthy();
+    await user.type(screen.getByLabelText('NOTE'), 'Filmed it');
+    await user.click(screen.getByRole('button', { name: 'SAVE FIX' }));
+    expect(await screen.findByText('Log fixed')).toBeTruthy();
+    expect(screen.getByText('Proof noted · cleared')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Open photo 1' })).toBeNull();
   });
 
   it('data survives a reload', async () => {

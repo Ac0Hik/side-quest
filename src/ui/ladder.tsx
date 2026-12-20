@@ -120,6 +120,7 @@ function MilestoneEditor({
   afterCount,
   choices,
   labels,
+  clash,
   onChange,
   onMove,
   onRemove,
@@ -132,13 +133,15 @@ function MilestoneEditor({
   /** Levels and quests this quest may require. */
   choices: RequirementChoice[];
   labels: Map<string, string>;
+  /** Imported, and its title is already taken on this level. */
+  clash: boolean;
   onChange: (m: MilestoneDraft) => void;
   onMove: (dir: -1 | 1) => void;
   onRemove: () => void;
 }) {
   const n = index + 1;
   return (
-    <div className="ed-quest">
+    <div className={clash ? 'ed-quest clash' : 'ed-quest'}>
       <div className="ed-head">
         <label className="mono-label" htmlFor={`quest-${m.key}`}>
           QUEST {n}
@@ -155,7 +158,21 @@ function MilestoneEditor({
           </button>
         </div>
       </div>
-      <input id={`quest-${m.key}`} type="text" value={m.title} onChange={(e) => onChange({ ...m, title: e.target.value })} placeholder="A concrete achievement" maxLength={120} />
+      <input
+        id={`quest-${m.key}`}
+        type="text"
+        value={m.title}
+        onChange={(e) => onChange({ ...m, title: e.target.value })}
+        placeholder="A concrete achievement"
+        maxLength={120}
+        aria-invalid={clash || undefined}
+        aria-describedby={clash ? `clash-${m.key}` : undefined}
+      />
+      {clash && (
+        <p id={`clash-${m.key}`} className="mono-note warn" role="status">
+          IMPORTED · THIS LEVEL ALREADY HAS A QUEST WITH THIS TITLE. RENAME ONE TO SAVE.
+        </p>
+      )}
       <label className="field">
         <span className="mono-label">DESCRIPTION (OPTIONAL)</span>
         <textarea
@@ -316,11 +333,14 @@ export function LadderEditor({
   onChange,
   templates,
   onPick,
+  clashes,
 }: {
   levels: LevelDraft[];
   onChange: (levels: LevelDraft[]) => void;
   templates: Template[];
   onPick: (p: Picked) => void;
+  /** Keys of imported quests whose title is already taken on their level. */
+  clashes?: ReadonlySet<string>;
 }) {
   const setLevel = (i: number, level: LevelDraft): void => onChange(levels.map((l, j) => (j === i ? level : l)));
   // For each quest, in ladder order: is there a count quest above it?
@@ -388,6 +408,7 @@ export function LadderEditor({
               afterCount={afterCount.get(m.key) ?? false}
               choices={choicesFor(li, mi)}
               labels={labels}
+              clash={clashes?.has(m.key) ?? false}
               onChange={(next) => setLevel(li, { ...l, milestones: l.milestones.map((x, j) => (j === mi ? next : x)) })}
               onMove={(dir) => setLevel(li, { ...l, milestones: move(l.milestones, mi, mi + dir) })}
               onRemove={() => setLevel(li, { ...l, milestones: l.milestones.filter((_, j) => j !== mi) })}

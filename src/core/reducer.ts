@@ -39,6 +39,8 @@ export const UNIT_MAX = 30;
 export const TEMPLATE_LEVELS_MAX = 50;
 export const TEMPLATE_QUESTS_MAX = 100;
 export const REQUIRES_MAX = 50;
+/** Photo ids end up in file names, so only plain ids are allowed. */
+const PHOTO_ID = /^[A-Za-z0-9-]{1,64}$/;
 
 /** Total order used for replay: timestamp, then device, then per-device sequence. */
 export function compareEvents(a: AppEvent, b: AppEvent): number {
@@ -159,6 +161,14 @@ interface RSession extends Session {
 const isStr = (v: unknown): v is string => typeof v === 'string';
 const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 const isId = (v: unknown): v is string => isStr(v) && v.length > 0;
+
+/** A list of photo ids, without repeats; null if it is not one. */
+function parsePhotos(v: unknown): string[] | null {
+  if (!Array.isArray(v) || !v.every((x) => isStr(x) && PHOTO_ID.test(x))) return null;
+  return [...new Set(v as string[])];
+}
+
+const withPhotos = (photos: string[]): { photos?: string[] } => (photos.length > 0 ? { photos } : {});
 const isName = (v: unknown): v is string => isStr(v) && v.trim().length > 0;
 const isState = (v: unknown): v is SkillState => SKILL_STATES.includes(v as SkillState);
 const isEvidenceType = (v: unknown): v is EvidenceType => v === 'output' || v === 'rating' || v === 'count';
@@ -558,7 +568,9 @@ export function replay(events: readonly AppEvent[]): AppState {
       case 'milestone.complete': {
         const m = isId(p.milestoneId) ? milestones.get(p.milestoneId) : undefined;
         if (!m || !isStr(p.link) || !isStr(p.note)) break;
-        if (!p.link.trim() && !p.note.trim()) break;
+        const photos = p.photos === undefined ? [] : parsePhotos(p.photos);
+        if (!photos) break;
+        if (!p.link.trim() && !p.note.trim() && photos.length === 0) break;
         addEvidence(m, ev, {
           id: ev.id,
           type: 'output',
@@ -566,6 +578,7 @@ export function replay(events: readonly AppEvent[]): AppState {
           device: ev.device,
           link: p.link.trim(),
           note: p.note.trim(),
+          ...withPhotos(photos),
           ...withMinutes(p.minutes),
           cleared: true,
         });
@@ -618,6 +631,12 @@ export function replay(events: readonly AppEvent[]): AppState {
           if (next.type === 'rating' || !isStr(p.note)) break;
           next.note = p.note.trim();
         }
+        if (p.photos !== undefined) {
+          const photos = parsePhotos(p.photos);
+          if (next.type !== 'output' || !photos) break;
+          delete next.photos;
+          Object.assign(next, withPhotos(photos));
+        }
         if (p.minutes === null) delete next.minutes;
         else if (p.minutes !== undefined) {
           if (!isMinutes(p.minutes)) break;
@@ -627,7 +646,7 @@ export function replay(events: readonly AppEvent[]): AppState {
           if (!isAt(p.at, ev)) break;
           next.ts = p.at;
         }
-        if (next.type === 'output' && !next.link && !next.note) break;
+        if (next.type === 'output' && !next.link && !next.note && !next.photos) break;
         r.e = next;
         settle(skillOf(r.m), ev, true, r);
         break;

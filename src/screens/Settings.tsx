@@ -84,7 +84,7 @@ export function Settings({ theme, onTheme }: { theme: ThemeKey; onTheme: (t: The
       </Link>
 
       <SectionLabel>SKILL FILE FORMAT</SectionLabel>
-      <p className="muted small">Write a skill ladder as a file, by hand or with an AI, then import it from + New skill or + New template.</p>
+      <p className="muted small">Write a skill ladder as a file, by hand or with an AI, then import it from + New skill or + New template. To add quests to a skill you have, use the quests format from Edit skill & ladder.</p>
       <FormatFiles />
 
       <SectionLabel>DATA</SectionLabel>

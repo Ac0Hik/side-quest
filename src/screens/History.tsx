@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { dayKey, dayToAt, duration, plural, practiceAmount, safeUrl, shortDate } from '../core/format';
 import { COUNT_MAX, MINUTES_MAX, RATING_MAX, RATING_MIN } from '../core/reducer';
-import { DAY, historyEntries, type HistoryEntry } from '../core/selectors';
+import { DAY, historyEntries, proofLabel, type HistoryEntry } from '../core/selectors';
 import type { EventDraft, Skill } from '../core/types';
 import { useStore } from '../store/store';
 import { BackLink, ConfirmButton, DayField, Empty, ScreenHead, Segmented } from '../ui/bits';
+import { PhotoField, PhotoStrip, usePickedPhotos } from '../ui/photos';
 import { useToast } from '../ui/toast';
 
 type Kind = 'all' | 'practice' | 'quest';
@@ -32,7 +33,7 @@ function detail(h: HistoryEntry, skill: Skill): string {
     const e = h.evidence;
     if (e.type === 'rating') parts.push(`Rated ${e.rating}/10`);
     else if (e.type === 'count') parts.push(`+${e.amount}`);
-    else parts.push(e.link ? 'Proof linked' : 'Proof noted');
+    else parts.push(proofLabel(e));
     if (e.minutes !== undefined) parts.push(duration(e.minutes));
     if (e.cleared) parts.push('cleared');
   }
@@ -48,6 +49,8 @@ function EntryEditor({ h, skill, onDone }: { h: HistoryEntry; skill: Skill; onDo
   const [value, setValue] = useState(() => String(s ? (s.amount ?? s.minutes) : e!.type === 'rating' ? e!.rating : (e!.amount ?? '')));
   const [link, setLink] = useState(e?.link ?? '');
   const [note, setNote] = useState((s ? s.note : e!.note) ?? '');
+  const [saved, setSaved] = useState<string[]>(e?.photos ?? []);
+  const [picked, setPicked] = usePickedPhotos();
   const [minutes, setMinutes] = useState(e?.minutes === undefined ? '' : String(e.minutes));
   const [day, setDay] = useState(() => dayKey(h.ts));
   const showValue = s !== null || e!.type !== 'output';
@@ -80,11 +83,13 @@ function EntryEditor({ h, skill, onDone }: { h: HistoryEntry; skill: Skill; onDo
       if (Math.round(n) !== old) changes[field] = Math.round(n);
     }
     if (e?.type === 'output') {
-      if (!link.trim() && !note.trim()) {
-        flash('Keep a link or a note as proof');
+      const photos = [...saved, ...picked.map((p) => p.id)];
+      if (!link.trim() && !note.trim() && photos.length === 0) {
+        flash('Keep a photo, link or note as proof');
         return;
       }
       if (link.trim() !== (e.link ?? '')) changes.link = link.trim();
+      if (photos.join() !== (e.photos ?? []).join()) changes.photos = photos;
     }
     if (showNote && note.trim() !== ((s ? s.note : e!.note) ?? '')) changes.note = note.trim();
     if (showMinutes) {
@@ -112,7 +117,7 @@ function EntryEditor({ h, skill, onDone }: { h: HistoryEntry; skill: Skill; onDo
       return;
     }
     const draft = (s ? { type: 'session.edit', p: { sessionId: s.id, ...changes } } : { type: 'evidence.edit', p: { evidenceId: e!.id, ...changes } }) as EventDraft;
-    void dispatch([draft]).then(() => {
+    void dispatch([draft], picked).then(() => {
       onDone();
       flash('Log fixed');
     });
@@ -134,6 +139,7 @@ function EntryEditor({ h, skill, onDone }: { h: HistoryEntry; skill: Skill; onDo
           <input type="number" inputMode="numeric" value={value} onChange={(ev) => setValue(ev.target.value)} />
         </label>
       )}
+      {e?.type === 'output' && <PhotoField saved={saved} onSavedChange={setSaved} picked={picked} onPickedChange={setPicked} />}
       {e?.type === 'output' && (
         <label className="field">
           <span className="mono-label">PROOF LINK</span>
@@ -317,6 +323,11 @@ export function History({ id }: { id: string }) {
                   <a href={link} target="_blank" rel="noopener noreferrer" className="ev-link history-link">
                     {h.kind === 'quest' && h.evidence.link}
                   </a>
+                )}
+                {h.kind === 'quest' && h.evidence.photos && (
+                  <div className="history-link">
+                    <PhotoStrip ids={h.evidence.photos} />
+                  </div>
                 )}
                 {editing === h.id && <EntryEditor h={h} skill={skill} onDone={() => setEditing(null)} />}
               </li>

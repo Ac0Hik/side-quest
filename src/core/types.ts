@@ -65,8 +65,11 @@ export interface Payloads {
    * `at`, when it happened if that was before it was logged.
    */
   'milestone.rate': { milestoneId: string; rating: number; target: number; minutes?: number; at?: number };
-  /** Output evidence. */
-  'milestone.complete': { milestoneId: string; link: string; note: string; minutes?: number; at?: number };
+  /**
+   * Output evidence. `photos` are photo ids; the pictures themselves are stored
+   * outside the log (see store/db.ts). Older events leave it out.
+   */
+  'milestone.complete': { milestoneId: string; link: string; note: string; photos?: string[]; minutes?: number; at?: number };
   /** Count evidence: adds `amount` toward the quest's target. */
   'milestone.count': { milestoneId: string; amount: number; note: string; minutes?: number; at?: number };
   /** Correct a quest log. Only the fields given change; `minutes: null` removes the time. */
@@ -76,6 +79,8 @@ export interface Payloads {
     amount?: number;
     link?: string;
     note?: string;
+    /** Output logs: the whole new list of photo ids. */
+    photos?: string[];
     minutes?: number | null;
     at?: number;
   };
@@ -127,6 +132,8 @@ export interface Evidence {
   target?: number;
   link?: string;
   note?: string;
+  /** Output evidence only: ids of photos attached as proof. Left out when there are none. */
+  photos?: string[];
   /** Count evidence only. */
   amount?: number;
   /** Practice time logged with the entry, if any. */

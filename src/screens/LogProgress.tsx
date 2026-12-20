@@ -5,6 +5,7 @@ import { findMilestone, progress, requirementLabel, unmetRequirements } from '..
 import type { EventDraft } from '../core/types';
 import { useStore } from '../store/store';
 import { BackLink, DayField, Empty } from '../ui/bits';
+import { PhotoField, usePickedPhotos } from '../ui/photos';
 import { navigate } from '../ui/router';
 import { useToast } from '../ui/toast';
 
@@ -24,6 +25,7 @@ export function LogProgress({ id }: { id: string }) {
   const [rating, setRating] = useState<number | null>(null);
   const [link, setLink] = useState('');
   const [note, setNote] = useState('');
+  const [photos, setPhotos] = usePickedPhotos();
   const [amount, setAmount] = useState('1');
   const [minutes, setMinutes] = useState('');
   const [day, setDay] = useState(() => dayKey(now));
@@ -90,11 +92,12 @@ export function LogProgress({ id }: { id: string }) {
       draft = { type: 'milestone.rate', p: { milestoneId: m.id, rating, target: m.target, ...time } };
       cleared = rating >= m.target;
     } else {
-      if (!link.trim() && !note.trim()) {
-        flash('Add a link or note as proof');
+      if (!link.trim() && !note.trim() && photos.length === 0) {
+        flash('Add a photo, link or note as proof');
         return;
       }
-      draft = { type: 'milestone.complete', p: { milestoneId: m.id, link: tidyLink(link), note: note.trim(), ...time } };
+      const ids = photos.map((p) => p.id);
+      draft = { type: 'milestone.complete', p: { milestoneId: m.id, link: tidyLink(link), note: note.trim(), ...(ids.length > 0 ? { photos: ids } : {}), ...time } };
       cleared = true;
     }
 
@@ -114,7 +117,7 @@ export function LogProgress({ id }: { id: string }) {
     }
 
     setSaving(true);
-    dispatch([draft]).then(
+    dispatch([draft], isCount || isRating ? [] : photos).then(
       () => {
         navigate({ name: 'skill', id: skill.id }, { replace: true });
         flash(msg);
@@ -188,15 +191,16 @@ export function LogProgress({ id }: { id: string }) {
         </div>
       ) : (
         <div className="stack-md">
+          <PhotoField picked={photos} onPickedChange={setPhotos} />
           <label className="field">
             <span className="mono-label">PROOF LINK</span>
-            <input type="url" inputMode="url" autoCapitalize="none" autoCorrect="off" value={link} onChange={(e) => setLink(e.target.value)} placeholder="Recording, repo, photo…" maxLength={2000} />
+            <input type="url" inputMode="url" autoCapitalize="none" autoCorrect="off" value={link} onChange={(e) => setLink(e.target.value)} placeholder="Recording, repo…" maxLength={2000} />
           </label>
           <label className="field">
             <span className="mono-label">NOTE</span>
             <textarea rows={3} value={note} onChange={(e) => setNote(e.target.value)} placeholder="What did you make?" maxLength={2000} />
           </label>
-          <p className="mono-note">A LINK OR A NOTE COUNTS AS PROOF</p>
+          <p className="mono-note">A PHOTO, A LINK OR A NOTE COUNTS AS PROOF</p>
         </div>
       )}
 

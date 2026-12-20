@@ -189,7 +189,7 @@ function CloudSync() {
           SYNC NOW
         </button>
       </div>
-      <p className="muted small">Syncs on its own when the app opens, when you come back to it, and a moment after each change.</p>
+      <p className="muted small">Syncs on its own when the app opens, when you come back to it, and a moment after each change. Proof photos sync too, into a photos folder in the repo.</p>
       <ConfirmButton label="DISCONNECT" confirmLabel="TAP AGAIN TO DISCONNECT" onConfirm={disconnectCloud} />
     </div>
   );
@@ -225,7 +225,7 @@ export function Sync() {
         <li>Export there and import here to bring its changes back.</li>
       </ol>
       <TransferButtons exportLabel="EXPORT SYNC FILE" importLabel="IMPORT SYNC FILE" />
-      <p className="muted small">Importing only adds what is missing, so the same file can be imported twice without harm.</p>
+      <p className="muted small">Importing only adds what is missing, so the same file can be imported twice without harm. Sync files carry your logs, not proof photos; those only travel through cloud sync.</p>
 
       <SectionLabel>CONFLICTS · {conflicts.length}</SectionLabel>
       {conflicts.map((c) => (

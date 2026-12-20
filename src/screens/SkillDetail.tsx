@@ -1,12 +1,13 @@
 import { useState } from 'react';
 import { dayKey, dayToAt, duration, plural, practiceAmount, relativeDay, safeUrl, shortDate } from '../core/format';
 import { COUNT_MAX, MINUTES_MAX } from '../core/reducer';
-import { allEvidence, levelCleared, practiceTotal, progress, requirementLabel, unmetRequirements } from '../core/selectors';
+import { allEvidence, levelCleared, practiceTotal, progress, proofLabel, requirementLabel, unmetRequirements } from '../core/selectors';
 import { bodyFromSkill } from '../core/templates';
 import type { Evidence, EventDraft, Milestone, Skill, SkillState } from '../core/types';
 import { newId } from '../store/db';
 import { useStore } from '../store/store';
 import { useActivation } from '../ui/activation';
+import { PhotoStrip } from '../ui/photos';
 import { BackLink, ConfirmButton, DayField, Empty, Link, SectionLabel } from '../ui/bits';
 import { navigate } from '../ui/router';
 import { useToast } from '../ui/toast';
@@ -33,9 +34,7 @@ export function milestoneMeta(m: Milestone): string {
         ? `Rated ${clearedBy.rating}/10`
         : clearedBy.type === 'count'
           ? `Logged ${m.logged}`
-          : clearedBy.link
-            ? 'Proof linked'
-            : 'Proof noted';
+          : proofLabel(clearedBy);
   } else if (m.evidenceType === 'rating') {
     note = last?.type === 'rating' ? `Last ${last.rating}/10 · clears at ${m.target}/10` : `Clears at ${m.target}/10`;
   } else {
@@ -70,6 +69,7 @@ function EvidenceLine({ e }: { e: Evidence }) {
                 <span className="ev-text">{e.link}</span>
               ))}
             {e.note && <span className="ev-text">{e.note}</span>}
+            {e.photos && <PhotoStrip ids={e.photos} />}
           </>
         )}
         {e.minutes !== undefined && <span className="muted">{duration(e.minutes)}</span>}
@@ -380,9 +380,7 @@ export function SkillDetail({ id }: { id: string }) {
                       ? `Rated ${evidence.rating}/10${evidence.cleared ? ' · cleared' : ''}`
                       : evidence.type === 'count'
                         ? `+${evidence.amount}${evidence.cleared ? ' · cleared' : ''}`
-                        : evidence.link
-                          ? 'Proof linked · cleared'
-                          : 'Proof noted · cleared'}
+                        : `${proofLabel(evidence)} · cleared`}
                   </span>
                 </span>
               </li>

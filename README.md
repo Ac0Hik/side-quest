@@ -2,7 +2,7 @@
 
 A personal quest log for the skills I'm learning. One web app (PWA) for the Windows PC and the iPhone; each device keeps its own copy of the data and the two sync by swapping a file.
 
-The spec and the visual design live in [`docs/`](docs/). This README covers how to run it and how the code is laid out.
+New here? [How to use the app](docs/how-to-use.md) walks through it screen by screen. The spec and the visual design live in [`docs/`](docs/). This README covers how to run it and how the code is laid out.
 
 ## Run it
 
@@ -78,7 +78,7 @@ All colors come from the tokens in `src/themes.ts`. To add a theme, add an entry
 | Sync transport | Manual file swap. Zero setup; the event log works unchanged with a server or relay later. |
 | Mixed evidence types | One type per milestone. |
 | Templates | Blank ladder, with a one-tap Beginner / Intermediate / Advanced starter. |
-| Output proof | A link or a note. File attachments are not supported. |
+| Output proof | A photo, a link or a note; any one is enough. Photos are shrunk to 1600px JPEGs and kept in their own IndexedDB store, never in the event log. With cloud sync on they upload to `photos/` in the data repo and download on other devices; sync files carry logs only. Deleting a log leaves its photos stored. |
 | Self-rating | A quest stays cleared once a rating meets the target. *Reopen* on the quest undoes it. |
 | Count proof | Each log adds 1 (or more); the quest clears when the total reaches its target. Lowering the target to what's logged clears it; raising it never reopens a cleared quest. |
 | Templates | An empty ladder offers built-in rank sets (classic, guild, letter E–SS), optionally with generated count quests (gentle start), plus your own templates. Save any skill's ladder as a template; edit templates in Config. Skills made from a template are copies. |
@@ -93,7 +93,8 @@ All colors come from the tokens in `src/themes.ts`. To add a theme, add an entry
 | "Keep" in the review | Hides the skill from *Needs a decision* for 7 days. The Home card still shows it as stalled. |
 | Mastered | Clearing every quest offers *Mark mastered*; it is never automatic. |
 | Level order | Every level is open; you can log any quest. A quest can require earlier levels or quests, set in the editor, and stays locked until they are cleared. Requirements only point up the ladder, so they can't loop. *Make each level require the one before* restores strict order. Skills from before 1.2.0 keep their order: each quest needs the nearest level above it. |
-| Import | *+ New skill* and *New template* can import one skill ladder from a JSON file or pasted text ([format](docs/skill-import-format.md), [example](docs/skill-import-example.json); both can be copied or downloaded from Config). The format is strict: any mistake imports nothing and every mistake is listed. A valid file fills the editor as a preview; imported skills start on the wishlist. No export yet. |
+| Import | *+ New skill* and *New template* can import one skill ladder from a JSON file or pasted text ([format](docs/skill-import-format.md), [example](docs/skill-import-example.json); both can be copied or downloaded from Config). The format is strict: any mistake imports nothing and every mistake is listed. A valid file fills the editor as a preview; imported skills start on the wishlist. |
+| Import quests | *Edit skill & ladder* can import more quests into a skill you have ([format](docs/quests-import-format.md), [example](docs/quests-import-example.json)). Levels match by name: quests go to the end of a level the skill has, other levels are added at the bottom. Requirements can name what the skill already has. A title the level already has is flagged in the editor to rename before saving; any other mistake imports nothing. *Copy this ladder* copies the skill's levels and quests in the same format, without progress. Skills only, not templates. |
 | Rank | Your rank is the highest level with every quest cleared, even if levels below it are still open; those show as *Skipped* and keep their progress. The next quest is the first open one from the bottom. |
 
 ## Versioning

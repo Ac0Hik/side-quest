@@ -113,6 +113,16 @@ export function allEvidence(skill: Skill): { milestone: Milestone; evidence: Evi
   return out.sort((a, b) => a.evidence.ts - b.evidence.ts);
 }
 
+/** How an output log proved itself, for one-line summaries. */
+export function proofLabel(e: Evidence): string {
+  return e.link ? 'Proof linked' : e.photos ? 'Photo proof' : 'Proof noted';
+}
+
+/** Every photo the logs still point at, across all skills. */
+export function photoIds(state: AppState): string[] {
+  return state.skills.flatMap((s) => allEvidence(s).flatMap(({ evidence }) => evidence.photos ?? []));
+}
+
 /** Time of the last logged milestone progress (a rating or an output), or null. */
 export function lastProgressAt(skill: Skill): number | null {
   let last: number | null = null;

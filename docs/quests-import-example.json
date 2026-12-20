@@ -1,0 +1,35 @@
+{
+  "format": "side-quest-quests/1",
+  "levels": [
+    {
+      "name": "Rank D",
+      "quests": [
+        {
+          "title": "Solve 30 tactics puzzles",
+          "type": "count",
+          "target": 30,
+          "criterion": "Any rated puzzle, solved first try",
+          "requires": [{ "level": "Rank E", "quest": "Learn how every piece moves" }]
+        }
+      ]
+    },
+    {
+      "name": "Rank SS",
+      "description": "Tournament player.",
+      "quests": [
+        {
+          "title": "Play a rated tournament",
+          "type": "output",
+          "criterion": "Link the results page",
+          "requires": [{ "level": "Rank S" }]
+        },
+        {
+          "title": "Feel calm on the clock",
+          "type": "rating",
+          "target": 8,
+          "requires": [{ "level": "Rank SS", "quest": "Play a rated tournament" }]
+        }
+      ]
+    }
+  ]
+}

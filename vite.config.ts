@@ -56,5 +56,8 @@ export default defineConfig({
   test: {
     environment: 'jsdom',
     setupFiles: ['tests/setup.ts'],
+    // App flows take 2–4s of typing and clicking, and the skill checker test starts
+    // Python many times; under a full parallel run either can pass the 5s default.
+    testTimeout: 20_000,
   },
 });

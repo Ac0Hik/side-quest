@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { brokenRequirements, diffSkill, draftFromSkill, evidenceLostBy, questsClearedBy, validateDraft, type SkillDraft } from '../core/actions';
+import { brokenRequirements, diffSkill, draftFromSkill, evidenceLostBy, questsClearedBy, titleClashes, validateDraft, type SkillDraft } from '../core/actions';
 import { plural } from '../core/format';
 import { STALL_MAX, STALL_MIN, UNIT_MAX } from '../core/reducer';
 import { activeSkills } from '../core/selectors';
@@ -7,7 +7,7 @@ import type { Skill } from '../core/types';
 import { newId } from '../store/db';
 import { useStore } from '../store/store';
 import { BackLink, ConfirmButton, Empty, ScreenHead, SectionLabel, Segmented, Stepper } from '../ui/bits';
-import { ImportPanel } from '../ui/importer';
+import { ImportPanel, QuestsImportPanel } from '../ui/importer';
 import { LadderEditor, PRACTICE_OPTIONS } from '../ui/ladder';
 import { navigate, type Route } from '../ui/router';
 import { useToast } from '../ui/toast';
@@ -21,6 +21,9 @@ function Editor({ existing, initialState }: { existing: Skill | null; initialSta
   // Set once the user has seen the warnings about removed entries, quests this save clears or requirements it drops.
   const [confirmLoss, setConfirmLoss] = useState(false);
   const [saving, setSaving] = useState(false);
+  // Quests added by IMPORT QUESTS: their titles must not repeat on their level.
+  const [imported, setImported] = useState<ReadonlySet<string>>(() => new Set());
+  const clashes = titleClashes(draft.levels, imported);
 
   const back: Route = existing ? { name: 'skill', id: existing.id } : initialState === 'wishlist' ? { name: 'wishlist' } : { name: 'home' };
   const overCap = !existing && draft.state === 'active' && activeSkills(state).length >= state.settings.activeCap;
@@ -32,7 +35,7 @@ function Editor({ existing, initialState }: { existing: Skill | null; initialSta
 
   const save = (): void => {
     if (saving) return;
-    const problem = validateDraft(draft);
+    const problem = validateDraft(draft) ?? (clashes.size > 0 ? `Rename ${plural(clashes.size, 'flagged quest')}: each title can appear once per level` : null);
     if (problem) {
       flash(problem);
       return;
@@ -156,11 +159,22 @@ function Editor({ existing, initialState }: { existing: Skill | null; initialSta
         </div>
       )}
 
+      {existing && (
+        <QuestsImportPanel
+          levels={draft.levels}
+          onImport={({ levels, added }) => {
+            update({ levels });
+            setImported((s) => new Set([...s, ...added]));
+          }}
+        />
+      )}
+
       <LadderEditor
         levels={draft.levels}
         onChange={(levels) => update({ levels })}
         templates={state.templates}
         onPick={({ levels, practice }) => update({ levels, ...practice })}
+        clashes={clashes}
       />
 
       {confirmLoss && (

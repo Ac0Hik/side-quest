@@ -1386,6 +1386,18 @@ a.row-card.row-main {
   border-left: 2px solid var(--xp-off);
 }
 
+.ed-quest.clash {
+  border-left-color: var(--warn);
+}
+
+.ed-quest.clash > input {
+  border-color: var(--warn);
+}
+
+.ed-quest.clash .mono-note.warn {
+  color: var(--warn);
+}
+
 .import-errors {
   margin: 8px 0 0;
   padding-left: 18px;
@@ -1653,4 +1665,87 @@ a.row-card.row-main {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 8px;
+}
+
+/* ---------- Photos ---------- */
+
+.photo-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.photo-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.photo-grid li {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.photo-grid .icon-btn {
+  min-height: 32px;
+}
+
+.photo-thumb {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 72px;
+  height: 72px;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--edge);
+  background: var(--card);
+  cursor: pointer;
+}
+
+.photo-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.photo-missing {
+  padding: 4px;
+  border-style: dashed;
+  color: var(--dim);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: 1px;
+  text-align: center;
+  cursor: default;
+}
+
+.photo-add {
+  position: relative;
+  align-self: flex-start;
+}
+
+.photo-add.busy {
+  color: var(--muted);
+}
+
+.photo-viewer {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  padding: 16px 16px calc(var(--safe-bottom) + 16px);
+  background: var(--nav);
+}
+
+.photo-viewer img {
+  max-width: 100%;
+  max-height: calc(100% - 72px);
+  object-fit: contain;
 }

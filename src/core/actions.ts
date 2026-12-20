@@ -128,6 +128,23 @@ export function requirePreviousLevels(levels: LevelDraft[]): LevelDraft[] {
   });
 }
 
+/**
+ * Which of the `watched` quests share a title with another quest on their level
+ * (ignoring case). Only imported quests are watched, so ladders that already
+ * have repeats keep saving as before.
+ */
+export function titleClashes(levels: LevelDraft[], watched: ReadonlySet<string>): Set<string> {
+  const out = new Set<string>();
+  for (const l of levels) {
+    for (const m of l.milestones) {
+      if (!watched.has(m.key) || !m.title.trim()) continue;
+      const t = m.title.trim().toLowerCase();
+      if (l.milestones.some((o) => o !== m && o.title.trim().toLowerCase() === t)) out.add(m.key);
+    }
+  }
+  return out;
+}
+
 /** First problem that blocks saving, or null. */
 export function validateDraft(draft: SkillDraft): string | null {
   if (!draft.name.trim()) return 'Give the skill a name';
