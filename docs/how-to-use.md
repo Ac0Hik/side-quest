@@ -59,9 +59,9 @@ Tap a skill on **QUESTS** to open it. You'll see:
 
 On a long ladder:
 
-- **Cleared levels fold** to one line, like *LV 1 · NOVICE · CLEARED · 5/5 ▸*. Tap it to open the level and tap it again to fold it. They're folded again each time you open the skill.
+- **Cleared levels fold** to one line in ALL, like *LV 1 · NOVICE · CLEARED · 5/5 ▸*. Tap it to open the level and tap it again to fold it. They're folded again each time you open the skill.
 - **Cleared quests stay in place, dimmed and struck through**, so a level always reads in order and what's left stands out.
-- **The level bar**, pinned under the title while you scroll, has one chip per level: ✓ for cleared, filled for the current level, dashed for locked. Tap a chip to jump to that level; a folded level opens as you land on it.
+- **The level bar**, pinned under the title while you scroll, starts with **ALL**, then has one chip per level: ✓ for cleared, accent for the current level, dashed for locked. Tap a level's chip to see **only that level**, in full; tap **ALL** for the whole ladder again. The filled chip is the view you're in, and every visit starts on ALL.
 
 Tap any quest to open it: its description, what clears it, everything logged on it, and (for ratings) a trend line. Tapping also **highlights** it in place of the next quest on its level, and the **LOG** button moves to it, so that's how you log any quest. Cleared and locked quests highlight too, without a LOG button. Other levels keep their default highlight.
 

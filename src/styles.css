@@ -750,11 +750,7 @@ textarea:focus-visible {
   padding-bottom: 0;
 }
 
-.level {
-  scroll-margin-top: calc(env(safe-area-inset-top, 0px) + 64px);
-}
-
-/* Pinned under the title: one chip per level, tap to jump. */
+/* Pinned under the title: ALL, then one chip per level; a chip shows only that level. */
 .level-bar {
   position: sticky;
   top: env(safe-area-inset-top, 0px);
@@ -794,9 +790,8 @@ textarea:focus-visible {
 }
 
 .level-chip.current {
-  border-color: var(--accent);
-  background: var(--accent);
-  color: var(--on-accent);
+  border-color: var(--label);
+  color: var(--label);
 }
 
 .level-chip.skipped {
@@ -806,6 +801,13 @@ textarea:focus-visible {
 .level-chip.locked {
   border-style: dashed;
   color: var(--dim);
+}
+
+/* The view on screen: ALL or the picked level. */
+.level-chip.on {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
 }
 
 .dot.done.faded {

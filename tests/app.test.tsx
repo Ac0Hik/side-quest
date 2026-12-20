@@ -297,14 +297,23 @@ describe('app', () => {
     expect(await screen.findByText('Reached LV 3 · Rank S · 1 of 3 quests cleared')).toBeTruthy();
     expect(screen.getAllByText('SKIPPED')).toHaveLength(2);
 
-    // The level bar: one chip per level. Rank S is cleared, so it is folded until its chip opens it;
-    // its cleared quest then shows dimmed in place.
+    // The level bar: ALL, then one chip per level. In ALL, cleared Rank S is folded.
     const bar = screen.getByRole('navigation', { name: 'Levels' });
-    expect(within(bar).getAllByRole('button').map((b) => b.textContent)).toEqual(['LV 1', 'LV 2', 'LV 3 ✓']);
+    const chips = () => within(bar).getAllByRole('button');
+    expect(chips().map((b) => b.textContent)).toEqual(['ALL', 'LV 1', 'LV 2', 'LV 3 ✓']);
+    expect(chips()[0].getAttribute('aria-pressed')).toBe('true');
     expect(screen.queryByRole('button', { name: /Beat a master/ })).toBeNull();
-    await user.click(within(bar).getByRole('button', { name: 'Go to level 3 · Rank S' }));
+    // A level chip shows only that level, in full; its cleared quest shows dimmed in place.
+    await user.click(within(bar).getByRole('button', { name: 'Show only level 3 · Rank S' }));
+    expect(chips()[3].getAttribute('aria-pressed')).toBe('true');
     const master = await screen.findByRole('button', { name: /Beat a master/ });
     expect(master.querySelector('.quest-title')!.classList.contains('cleared')).toBe(true);
+    expect(screen.queryByRole('button', { name: /Learn the moves/ })).toBeNull();
+    expect(screen.queryByText('SKIPPED')).toBeNull();
+    // ALL brings the whole ladder back, folded again.
+    await user.click(within(bar).getByRole('button', { name: 'ALL' }));
+    expect(screen.getAllByText('SKIPPED')).toHaveLength(2);
+    expect(screen.queryByRole('button', { name: /Beat a master/ })).toBeNull();
 
     // A locked quest is highlighted when tapped, but offers no way to log it.
     const locked = document.querySelectorAll('.quest')[1];

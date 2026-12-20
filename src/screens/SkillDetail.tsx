@@ -281,6 +281,8 @@ export function SkillDetail({ id }: { id: string }) {
   const [selected, setSelected] = useState<string | null>(null);
   // Cleared levels start folded; these are the ones opened since arriving.
   const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(() => new Set());
+  // The one level the level bar picked, or null for the whole ladder.
+  const [picked, setPicked] = useState<string | null>(null);
   const skill = state.skills.find((s) => s.id === id);
 
   if (!skill) {
@@ -323,6 +325,9 @@ export function SkillDetail({ id }: { id: string }) {
     const status = cleared ? 'cleared' : skipped ? 'skipped' : current ? 'current' : locked ? 'locked' : open.length > 0 ? 'open' : null;
     return { lv, i, needs, current, locked, status };
   });
+  // A picked level that no longer exists (deleted on another device) falls back to the whole ladder.
+  const only = rows.some(({ lv }) => lv.id === picked) ? picked : null;
+  const shown = only === null ? rows : rows.filter(({ lv }) => lv.id === only);
   const summary = p.complete
     ? 'Every level cleared'
     : p.empty
@@ -360,17 +365,17 @@ export function SkillDetail({ id }: { id: string }) {
 
       {skill.levels.length > 1 && (
         <nav className="level-bar" aria-label="Levels">
+          <button type="button" className={only === null ? 'level-chip all on' : 'level-chip all'} aria-pressed={only === null} onClick={() => setPicked(null)}>
+            ALL
+          </button>
           {rows.map(({ lv, i, status }) => (
             <button
               key={lv.id}
               type="button"
-              className={`level-chip ${status ?? 'open'}`}
-              aria-label={`Go to level ${i + 1} · ${lv.name}`}
-              onClick={() => {
-                if (status === 'cleared') setUnfolded((u) => new Set([...u, lv.id]));
-                // After the unfold renders, so the level is at full height.
-                requestAnimationFrame(() => document.getElementById(`level-${lv.id}`)?.scrollIntoView?.({ behavior: 'smooth', block: 'start' }));
-              }}
+              className={`level-chip ${status ?? 'open'}${only === lv.id ? ' on' : ''}`}
+              aria-label={`Show only level ${i + 1} · ${lv.name}`}
+              aria-pressed={only === lv.id}
+              onClick={() => setPicked(lv.id)}
             >
               LV {i + 1}
               {status === 'cleared' ? ' ✓' : status === 'locked' ? ' · LOCKED' : ''}
@@ -379,9 +384,10 @@ export function SkillDetail({ id }: { id: string }) {
         </nav>
       )}
 
-      {rows.map(({ lv, i, needs, current, locked, status }) => {
+      {shown.map(({ lv, i, needs, current, locked, status }) => {
         const cleared = status === 'cleared';
-        const folded = cleared && !unfolded.has(lv.id);
+        // A level picked on its own always shows in full.
+        const folded = cleared && only === null && !unfolded.has(lv.id);
         const toggle = (): void =>
           setUnfolded((u) => {
             const next = new Set(u);
