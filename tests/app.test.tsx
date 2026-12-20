@@ -190,6 +190,12 @@ describe('app', () => {
     await user.type(rest, '7');
     await user.click(screen.getByRole('button', { name: 'Save' }));
     expect(await screen.findByText('Skill mastered')).toBeTruthy();
+    // A cleared level folds to one line; tapping it opens it.
+    const rookie = await screen.findByRole('button', { name: /^LV 1 · Rookie/ });
+    expect(rookie.getAttribute('aria-expanded')).toBe('false');
+    expect(screen.queryByText('COUNT · 10/10 · cleared')).toBeNull();
+    await user.click(rookie);
+    expect(rookie.getAttribute('aria-expanded')).toBe('true');
     expect(await screen.findByText('COUNT · 10/10 · cleared')).toBeTruthy();
   });
 
@@ -233,6 +239,7 @@ describe('app', () => {
     expect(await screen.findByText('Every level cleared')).toBeTruthy();
 
     // Proof link was tidied into a real https link.
+    await user.click(screen.getByRole('button', { name: /^LV 1 · Beginner/ }));
     await user.click(screen.getByRole('button', { name: /Introduce myself on video/ }));
     const link = screen.getByRole('link', { name: 'https://example.com/video' });
     expect(link.getAttribute('rel')).toBe('noopener noreferrer');
@@ -289,6 +296,15 @@ describe('app', () => {
     expect(await screen.findByText('Rank up · Rank S')).toBeTruthy();
     expect(await screen.findByText('Reached LV 3 · Rank S · 1 of 3 quests cleared')).toBeTruthy();
     expect(screen.getAllByText('SKIPPED')).toHaveLength(2);
+
+    // The level bar: one chip per level. Rank S is cleared, so it is folded until its chip opens it;
+    // its cleared quest then shows dimmed in place.
+    const bar = screen.getByRole('navigation', { name: 'Levels' });
+    expect(within(bar).getAllByRole('button').map((b) => b.textContent)).toEqual(['LV 1', 'LV 2', 'LV 3 ✓']);
+    expect(screen.queryByRole('button', { name: /Beat a master/ })).toBeNull();
+    await user.click(within(bar).getByRole('button', { name: 'Go to level 3 · Rank S' }));
+    const master = await screen.findByRole('button', { name: /Beat a master/ });
+    expect(master.querySelector('.quest-title')!.classList.contains('cleared')).toBe(true);
 
     // A locked quest is highlighted when tapped, but offers no way to log it.
     const locked = document.querySelectorAll('.quest')[1];
@@ -402,6 +418,7 @@ describe('app', () => {
     expect(screen.getByText('PHOTOS · 1')).toBeTruthy();
     await user.click(screen.getByRole('button', { name: 'Save' }));
     expect(await screen.findByText('Skill mastered')).toBeTruthy();
+    await user.click(await screen.findByRole('button', { name: /^LV 1 · Beginner/ }));
     expect(screen.getByText('OUTPUT · Photo proof')).toBeTruthy();
 
     // The photo is on the quest, and opens full size.

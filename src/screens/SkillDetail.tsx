@@ -118,7 +118,7 @@ function QuestRow({
   const { dispatch } = useStore();
   const flash = useToast();
   const [open, setOpen] = useState(false);
-  const dot = m.done ? 'dot done' : highlighted ? 'dot next' : 'dot';
+  const dot = m.done ? (highlighted ? 'dot done' : 'dot done faded') : highlighted ? 'dot next' : 'dot';
 
   return (
     <div className="quest">
@@ -134,7 +134,7 @@ function QuestRow({
         >
           <span className={dot} aria-hidden="true" />
           <span className="quest-text">
-            <span className={m.done || highlighted ? 'quest-title' : 'quest-title dim'}>{m.title}</span>
+            <span className={highlighted ? 'quest-title' : m.done ? 'quest-title cleared' : 'quest-title dim'}>{m.title}</span>
             {m.description && !open && <span className="quest-desc">{m.description}</span>}
             <span className="quest-meta">{milestoneMeta(m)}</span>
             {needs.length > 0 && <span className="quest-meta">LOCKED · NEEDS {needs.join(', ')}</span>}
@@ -279,6 +279,8 @@ export function SkillDetail({ id }: { id: string }) {
   const { activate, prompt } = useActivation();
   // The last quest tapped; until then each level highlights its next quest.
   const [selected, setSelected] = useState<string | null>(null);
+  // Cleared levels start folded; these are the ones opened since arriving.
+  const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(() => new Set());
   const skill = state.skills.find((s) => s.id === id);
 
   if (!skill) {
@@ -309,6 +311,18 @@ export function SkillDetail({ id }: { id: string }) {
   };
 
   const quests = skill.levels.reduce((n, l) => n + l.milestones.length, 0);
+  // Each level's status, shared by the level bar and the level cards.
+  const rows = skill.levels.map((lv, i) => {
+    const needs = new Map(lv.milestones.map((m) => [m.id, m.done ? [] : unmetRequirements(skill, m).map((r) => requirementLabel(skill, r))]));
+    const open = lv.milestones.filter((m) => !m.done);
+    const cleared = levelCleared(lv);
+    // Below your rank but not cleared: you jumped past it. Its quests stay open.
+    const skipped = !cleared && open.length > 0 && i < p.rank;
+    const current = i === p.li && !p.empty && !p.complete;
+    const locked = open.length > 0 && open.every((m) => needs.get(m.id)!.length > 0);
+    const status = cleared ? 'cleared' : skipped ? 'skipped' : current ? 'current' : locked ? 'locked' : open.length > 0 ? 'open' : null;
+    return { lv, i, needs, current, locked, status };
+  });
   const summary = p.complete
     ? 'Every level cleared'
     : p.empty
@@ -344,37 +358,74 @@ export function SkillDetail({ id }: { id: string }) {
         </button>
       )}
 
-      {skill.levels.map((lv, i) => {
-        const needs = new Map(lv.milestones.map((m) => [m.id, m.done ? [] : unmetRequirements(skill, m).map((r) => requirementLabel(skill, r))]));
-        const open = lv.milestones.filter((m) => !m.done);
-        const cleared = levelCleared(lv);
-        // Below your rank but not cleared: you jumped past it. Its quests stay open.
-        const skipped = !cleared && open.length > 0 && i < p.rank;
-        const current = i === p.li && !p.empty && !p.complete;
-        const locked = open.length > 0 && open.every((m) => needs.get(m.id)!.length > 0);
+      {skill.levels.length > 1 && (
+        <nav className="level-bar" aria-label="Levels">
+          {rows.map(({ lv, i, status }) => (
+            <button
+              key={lv.id}
+              type="button"
+              className={`level-chip ${status ?? 'open'}`}
+              aria-label={`Go to level ${i + 1} · ${lv.name}`}
+              onClick={() => {
+                if (status === 'cleared') setUnfolded((u) => new Set([...u, lv.id]));
+                // After the unfold renders, so the level is at full height.
+                requestAnimationFrame(() => document.getElementById(`level-${lv.id}`)?.scrollIntoView?.({ behavior: 'smooth', block: 'start' }));
+              }}
+            >
+              LV {i + 1}
+              {status === 'cleared' ? ' ✓' : status === 'locked' ? ' · LOCKED' : ''}
+            </button>
+          ))}
+        </nav>
+      )}
+
+      {rows.map(({ lv, i, needs, current, locked, status }) => {
+        const cleared = status === 'cleared';
+        const folded = cleared && !unfolded.has(lv.id);
+        const toggle = (): void =>
+          setUnfolded((u) => {
+            const next = new Set(u);
+            if (next.has(lv.id)) next.delete(lv.id);
+            else next.add(lv.id);
+            return next;
+          });
         // A tapped quest takes the highlight on its level; other levels keep the default.
         const selectedHere = lv.milestones.some((m) => m.id === selected);
-        const status = cleared ? 'cleared' : skipped ? 'skipped' : current ? 'current' : locked ? 'locked' : open.length > 0 ? 'open' : null;
         return (
-          <section key={lv.id} className={current ? 'cut cut-14 level current' : 'cut cut-14 level'}>
+          <section key={lv.id} id={`level-${lv.id}`} className={current ? 'cut cut-14 level current' : folded ? 'cut cut-14 level folded' : 'cut cut-14 level'}>
             <div className="cut-inner cut-14 level-inner">
-              <div className="level-head">
-                <h2 className={locked ? 'level-name dim' : 'level-name'}>
-                  LV {i + 1} · {lv.name}
+              {cleared ? (
+                // Cleared levels fold to this one line; tapping it opens or folds the level.
+                <h2>
+                  <button type="button" className="level-head level-toggle" aria-expanded={!folded} onClick={toggle}>
+                    <span className="level-name">
+                      LV {i + 1} · {lv.name}
+                    </span>
+                    <span className="level-status cleared">
+                      CLEARED · {lv.milestones.length}/{lv.milestones.length} {folded ? '▸' : '▾'}
+                    </span>
+                  </button>
                 </h2>
-                {status && <span className={`level-status ${status}`}>{status.toUpperCase()}</span>}
-              </div>
-              {lv.description && <p className="level-desc">{lv.description}</p>}
-              {lv.milestones.map((m) => (
-                <QuestRow
-                  key={m.id}
-                  m={m}
-                  highlighted={selectedHere ? m.id === selected : m === p.next}
-                  canLog={isActive && needs.get(m.id)!.length === 0}
-                  needs={needs.get(m.id)!}
-                  onSelect={() => setSelected(m.id)}
-                />
-              ))}
+              ) : (
+                <div className="level-head">
+                  <h2 className={locked ? 'level-name dim' : 'level-name'}>
+                    LV {i + 1} · {lv.name}
+                  </h2>
+                  {status && <span className={`level-status ${status}`}>{status.toUpperCase()}</span>}
+                </div>
+              )}
+              {!folded && lv.description && <p className="level-desc">{lv.description}</p>}
+              {!folded &&
+                lv.milestones.map((m) => (
+                  <QuestRow
+                    key={m.id}
+                    m={m}
+                    highlighted={selectedHere ? m.id === selected : m === p.next}
+                    canLog={isActive && needs.get(m.id)!.length === 0}
+                    needs={needs.get(m.id)!}
+                    onSelect={() => setSelected(m.id)}
+                  />
+                ))}
               {lv.milestones.length === 0 && <p className="muted small level-empty">No quests in this level yet.</p>}
             </div>
           </section>

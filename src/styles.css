@@ -734,6 +734,91 @@ textarea:focus-visible {
   color: var(--xp);
 }
 
+/* Cleared levels: the head is a button that folds the level to one line. */
+.level-toggle {
+  width: 100%;
+  padding: 0 0 6px;
+  border: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.level.folded .level-toggle {
+  padding-bottom: 0;
+}
+
+.level {
+  scroll-margin-top: calc(env(safe-area-inset-top, 0px) + 64px);
+}
+
+/* Pinned under the title: one chip per level, tap to jump. */
+.level-bar {
+  position: sticky;
+  top: env(safe-area-inset-top, 0px);
+  z-index: 3;
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  margin: 0 -4px;
+  padding: 8px 4px;
+  background: var(--bg);
+  border-bottom: 1px solid var(--edge);
+  scrollbar-width: none;
+}
+
+.level-bar::-webkit-scrollbar {
+  display: none;
+}
+
+.level-chip {
+  flex: none;
+  min-height: 40px;
+  padding: 0 12px;
+  border: 1px solid var(--edge);
+  background: none;
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 1px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.level-chip.cleared {
+  border-color: var(--xp);
+  color: var(--xp);
+}
+
+.level-chip.current {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.level-chip.skipped {
+  color: var(--muted);
+}
+
+.level-chip.locked {
+  border-style: dashed;
+  color: var(--dim);
+}
+
+.dot.done.faded {
+  opacity: 0.45;
+}
+
+/* Cleared and not in focus: stays in place, read as done. */
+.quest-title.cleared {
+  color: var(--dim);
+  text-decoration: line-through;
+  text-decoration-thickness: 1px;
+}
+
 .level-status.current {
   color: var(--label);
 }
