@@ -111,18 +111,36 @@ textarea:focus-visible {
   background-repeat: no-repeat, repeat, repeat;
 }
 
+/* Solid strip under the phone's status bar: content scrolling up stops at its edge. */
+.app::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 5;
+  height: env(safe-area-inset-top, 0px);
+  background: var(--bg);
+  pointer-events: none;
+}
+
+/*
+ * The scroll area has no top padding: sticky elements pin below a scroll
+ * area's padding, so the space at the top lives on .screen-inner instead,
+ * and the level bar pins at the real top edge.
+ */
 .screen {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  /* No fake status bar: leave room for the real one. */
-  padding: max(56px, env(safe-area-inset-top, 0px)) max(20px, env(safe-area-inset-right, 0px)) 24px
-    max(20px, env(safe-area-inset-left, 0px));
+  padding: 0 max(20px, env(safe-area-inset-right, 0px)) 24px max(20px, env(safe-area-inset-left, 0px));
 }
 
 .screen-inner {
   max-width: 560px;
   margin: 0 auto;
+  /* No fake status bar: leave room for the real one. */
+  padding-top: max(56px, env(safe-area-inset-top, 0px));
 }
 
 .stack {
@@ -708,6 +726,26 @@ textarea:focus-visible {
   padding-bottom: 6px;
 }
 
+/*
+ * A level's header pins under the level bar while its quests scroll by, so
+ * the level in view is always named. It spans the card's padding to cover
+ * the quests sliding under it.
+ */
+.level-pin {
+  position: sticky;
+  top: env(safe-area-inset-top, 0px);
+  z-index: 2;
+  margin: -14px -16px 0;
+  padding-top: 14px;
+  padding-left: 16px;
+  padding-right: 16px;
+  background: var(--card);
+}
+
+.has-level-bar .level-pin {
+  top: calc(env(safe-area-inset-top, 0px) + var(--level-bar-h));
+}
+
 .level-name {
   font-family: var(--font-display);
   font-size: 17px;
@@ -750,7 +788,12 @@ textarea:focus-visible {
   padding-bottom: 0;
 }
 
-/* Pinned under the title: ALL, then one chip per level; a chip shows only that level. */
+/* Pinned under the title: ALL, then one chip per level; a chip scrolls to its level. */
+:root {
+  /* Chip 40 + padding 16 + border 1: level headers pin right below. */
+  --level-bar-h: 57px;
+}
+
 .level-bar {
   position: sticky;
   top: env(safe-area-inset-top, 0px);
@@ -765,6 +808,12 @@ textarea:focus-visible {
   scrollbar-width: none;
 }
 
+/* More chips off to the right: fade the edge so the row reads as scrollable. */
+.level-bar.more {
+  -webkit-mask-image: linear-gradient(to right, var(--bg) calc(100% - 32px), transparent);
+  mask-image: linear-gradient(to right, var(--bg) calc(100% - 32px), transparent);
+}
+
 .level-bar::-webkit-scrollbar {
   display: none;
 }
@@ -772,16 +821,21 @@ textarea:focus-visible {
 .level-chip {
   flex: none;
   min-height: 40px;
-  padding: 0 12px;
+  padding: 0 10px;
   border: 1px solid var(--edge);
   background: none;
   color: var(--text);
   font-family: var(--font-mono);
   font-size: 11px;
   font-weight: 700;
-  letter-spacing: 1px;
+  letter-spacing: 0.5px;
   white-space: nowrap;
   cursor: pointer;
+}
+
+/* A level jumped to lands just under the pinned bar. */
+.level {
+  scroll-margin-top: calc(env(safe-area-inset-top, 0px) + var(--level-bar-h));
 }
 
 .level-chip.cleared {
@@ -803,7 +857,7 @@ textarea:focus-visible {
   color: var(--dim);
 }
 
-/* The view on screen: ALL or the picked level. */
+/* Where the page is: the level in view, or ALL above the first level. */
 .level-chip.on {
   border-color: var(--accent);
   background: var(--accent);
@@ -935,6 +989,13 @@ textarea:focus-visible {
   font-size: 11px;
   color: var(--muted);
   overflow-wrap: anywhere;
+}
+
+/* Long lists of what a quest needs: one line here, in full when the quest is opened. */
+.quest-meta.one-line {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 .quest-detail {
@@ -1604,12 +1665,13 @@ a.row-card.row-main {
   }
 
   .screen {
-    padding: 48px;
+    padding: 0 48px 48px;
   }
 
   .screen-inner {
     max-width: 1120px;
     margin: 0;
+    padding-top: 48px;
   }
 
   .narrow {

@@ -297,23 +297,21 @@ describe('app', () => {
     expect(await screen.findByText('Reached LV 3 · Rank S · 1 of 3 quests cleared')).toBeTruthy();
     expect(screen.getAllByText('SKIPPED')).toHaveLength(2);
 
-    // The level bar: ALL, then one chip per level. In ALL, cleared Rank S is folded.
+    // The level bar: ALL, then one chip per level; cleared Rank S starts folded.
     const bar = screen.getByRole('navigation', { name: 'Levels' });
-    const chips = () => within(bar).getAllByRole('button');
-    expect(chips().map((b) => b.textContent)).toEqual(['ALL', 'LV 1', 'LV 2', 'LV 3 ✓']);
-    expect(chips()[0].getAttribute('aria-pressed')).toBe('true');
+    expect(within(bar).getAllByRole('button').map((b) => b.textContent)).toEqual(['ALL', 'LV 1', 'LV 2', 'LV 3 ✓']);
     expect(screen.queryByRole('button', { name: /Beat a master/ })).toBeNull();
-    // A level chip shows only that level, in full; its cleared quest shows dimmed in place.
-    await user.click(within(bar).getByRole('button', { name: 'Show only level 3 · Rank S' }));
-    expect(chips()[3].getAttribute('aria-pressed')).toBe('true');
+    // A level chip opens a folded level and scrolls to it; its cleared quest shows dimmed in place.
+    const scrolled: string[] = [];
+    Element.prototype.scrollIntoView = function (this: Element) {
+      scrolled.push(this.id);
+    };
+    await user.click(within(bar).getByRole('button', { name: 'Go to level 3 · Rank S' }));
     const master = await screen.findByRole('button', { name: /Beat a master/ });
     expect(master.querySelector('.quest-title')!.classList.contains('cleared')).toBe(true);
-    expect(screen.queryByRole('button', { name: /Learn the moves/ })).toBeNull();
-    expect(screen.queryByText('SKIPPED')).toBeNull();
-    // ALL brings the whole ladder back, folded again.
-    await user.click(within(bar).getByRole('button', { name: 'ALL' }));
+    await waitFor(() => expect(scrolled).toEqual([master.closest('section')!.id]));
+    // The whole ladder stays on the page.
     expect(screen.getAllByText('SKIPPED')).toHaveLength(2);
-    expect(screen.queryByRole('button', { name: /Beat a master/ })).toBeNull();
 
     // A locked quest is highlighted when tapped, but offers no way to log it.
     const locked = document.querySelectorAll('.quest')[1];

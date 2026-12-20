@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { dayKey, dayToAt, duration, plural, practiceAmount, relativeDay, safeUrl, shortDate } from '../core/format';
 import { COUNT_MAX, MINUTES_MAX } from '../core/reducer';
 import { allEvidence, levelCleared, practiceTotal, progress, proofLabel, requirementLabel, unmetRequirements } from '../core/selectors';
@@ -137,7 +137,7 @@ function QuestRow({
             <span className={highlighted ? 'quest-title' : m.done ? 'quest-title cleared' : 'quest-title dim'}>{m.title}</span>
             {m.description && !open && <span className="quest-desc">{m.description}</span>}
             <span className="quest-meta">{milestoneMeta(m)}</span>
-            {needs.length > 0 && <span className="quest-meta">LOCKED · NEEDS {needs.join(', ')}</span>}
+            {needs.length > 0 && <span className="quest-meta one-line">LOCKED · NEEDS {needs.join(', ')}</span>}
           </span>
         </button>
         {highlighted && !m.done && canLog && (
@@ -155,6 +155,11 @@ function QuestRow({
             </p>
           )}
           <RatingTrend m={m} />
+          {needs.length > 0 && m.evidence.length > 0 && (
+            <p className="muted small">
+              Locked until {needs.join(', ')} {needs.length === 1 ? 'is' : 'are'} cleared.
+            </p>
+          )}
           {m.evidence.length > 0 ? (
             <ul className="ev-list">
               {m.evidence.map((e) => (
@@ -273,6 +278,107 @@ function Sessions({ skill }: { skill: Skill }) {
   );
 }
 
+/**
+ * ALL, then one chip per level, pinned under the title. A level chip scrolls
+ * to its level and ALL back to the top. While scrolling, the chip of the level
+ * whose header is pinned under the bar is filled (ALL above the first level).
+ * Fades at the right edge while more chips are off screen.
+ */
+function LevelBar({
+  levels,
+  onJump,
+}: {
+  levels: { id: string; name: string; i: number; status: string | null }[];
+  /** Called before scrolling to a level, so a folded one can open first. */
+  onJump: (id: string) => void;
+}) {
+  const bar = useRef<HTMLElement>(null);
+  const [more, setMore] = useState(false);
+  const [active, setActive] = useState<string | null>(null);
+  const ids = levels.map((l) => l.id).join();
+
+  const measure = (): void => {
+    const el = bar.current;
+    if (el) setMore(el.scrollLeft + el.clientWidth < el.scrollWidth - 1);
+  };
+
+  // Follow the page: the last level whose top has reached the bar is the one in view.
+  useEffect(() => {
+    const scroller = bar.current?.closest('.screen');
+    if (!scroller) return;
+    let frame = 0;
+    const spy = (): void => {
+      frame = 0;
+      const edge = (bar.current?.getBoundingClientRect().bottom ?? 0) + 2;
+      let current: string | null = null;
+      for (const id of ids.split(',')) {
+        const el = document.getElementById(`level-${id}`);
+        if (el && el.getBoundingClientRect().top <= edge) current = id;
+      }
+      setActive(current);
+    };
+    const onScroll = (): void => {
+      if (!frame) frame = requestAnimationFrame(spy);
+    };
+    spy();
+    measure();
+    scroller.addEventListener('scroll', onScroll, { passive: true });
+    window.addEventListener('resize', measure);
+    return () => {
+      if (frame) cancelAnimationFrame(frame);
+      scroller.removeEventListener('scroll', onScroll);
+      window.removeEventListener('resize', measure);
+    };
+  }, [ids]);
+
+  // Keep the filled chip in sight when the row is wider than the screen.
+  useEffect(() => {
+    const el = bar.current;
+    const chip = el?.querySelector<HTMLElement>('.level-chip.on');
+    if (!el || !chip) return;
+    const fade = 32;
+    if (chip.offsetLeft < el.scrollLeft) el.scrollLeft = chip.offsetLeft - 4;
+    else if (chip.offsetLeft + chip.offsetWidth > el.scrollLeft + el.clientWidth - fade) el.scrollLeft = chip.offsetLeft + chip.offsetWidth - el.clientWidth + fade;
+  }, [active]);
+
+  const jump = (id: string | null): void => {
+    if (id === null) {
+      bar.current?.closest('.screen')?.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+    onJump(id);
+    // After an unfold renders, so the level is at full height; it lands just under the bar.
+    requestAnimationFrame(() => document.getElementById(`level-${id}`)?.scrollIntoView?.({ behavior: 'smooth', block: 'start' }));
+  };
+
+  return (
+    <nav ref={bar} className={more ? 'level-bar more' : 'level-bar'} aria-label="Levels" onScroll={measure}>
+      <button
+        type="button"
+        className={active === null ? 'level-chip all on' : 'level-chip all'}
+        aria-label="Go to the top"
+        aria-current={active === null ? 'location' : undefined}
+        onClick={() => jump(null)}
+      >
+        ALL
+      </button>
+      {levels.map(({ id, name, i, status }) => (
+        <button
+          key={id}
+          type="button"
+          className={`level-chip ${status ?? 'open'}${active === id ? ' on' : ''}`}
+          aria-label={`Go to level ${i + 1} · ${name}`}
+          aria-current={active === id ? 'location' : undefined}
+          onClick={() => jump(id)}
+        >
+          LV {i + 1}
+          {status === 'cleared' ? ' ✓' : status === 'locked' ? ' · LOCKED' : ''}
+        </button>
+      ))}
+    </nav>
+  );
+}
+
 export function SkillDetail({ id }: { id: string }) {
   const { state, dispatch } = useStore();
   const flash = useToast();
@@ -281,8 +387,6 @@ export function SkillDetail({ id }: { id: string }) {
   const [selected, setSelected] = useState<string | null>(null);
   // Cleared levels start folded; these are the ones opened since arriving.
   const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(() => new Set());
-  // The one level the level bar picked, or null for the whole ladder.
-  const [picked, setPicked] = useState<string | null>(null);
   const skill = state.skills.find((s) => s.id === id);
 
   if (!skill) {
@@ -325,9 +429,6 @@ export function SkillDetail({ id }: { id: string }) {
     const status = cleared ? 'cleared' : skipped ? 'skipped' : current ? 'current' : locked ? 'locked' : open.length > 0 ? 'open' : null;
     return { lv, i, needs, current, locked, status };
   });
-  // A picked level that no longer exists (deleted on another device) falls back to the whole ladder.
-  const only = rows.some(({ lv }) => lv.id === picked) ? picked : null;
-  const shown = only === null ? rows : rows.filter(({ lv }) => lv.id === only);
   const summary = p.complete
     ? 'Every level cleared'
     : p.empty
@@ -335,7 +436,8 @@ export function SkillDetail({ id }: { id: string }) {
       : `${p.rankLevel ? `Reached LV ${p.rank + 1} · ${p.rankLevel.name}` : 'No level cleared yet'} · ${quests - p.left} of ${quests} quests cleared`;
 
   return (
-    <div className="stack narrow">
+    // With a level bar, level headers pin just below it.
+    <div className={skill.levels.length > 1 ? 'stack narrow has-level-bar' : 'stack narrow'}>
       <BackLink to={parked ? { name: 'wishlist' } : { name: 'home' }}>{parked ? 'WISHLIST' : 'QUEST LOG'}</BackLink>
 
       <header className="head">
@@ -364,30 +466,15 @@ export function SkillDetail({ id }: { id: string }) {
       )}
 
       {skill.levels.length > 1 && (
-        <nav className="level-bar" aria-label="Levels">
-          <button type="button" className={only === null ? 'level-chip all on' : 'level-chip all'} aria-pressed={only === null} onClick={() => setPicked(null)}>
-            ALL
-          </button>
-          {rows.map(({ lv, i, status }) => (
-            <button
-              key={lv.id}
-              type="button"
-              className={`level-chip ${status ?? 'open'}${only === lv.id ? ' on' : ''}`}
-              aria-label={`Show only level ${i + 1} · ${lv.name}`}
-              aria-pressed={only === lv.id}
-              onClick={() => setPicked(lv.id)}
-            >
-              LV {i + 1}
-              {status === 'cleared' ? ' ✓' : status === 'locked' ? ' · LOCKED' : ''}
-            </button>
-          ))}
-        </nav>
+        <LevelBar
+          levels={rows.map(({ lv, i, status }) => ({ id: lv.id, name: lv.name, i, status }))}
+          onJump={(levelId) => setUnfolded((u) => new Set([...u, levelId]))}
+        />
       )}
 
-      {shown.map(({ lv, i, needs, current, locked, status }) => {
+      {rows.map(({ lv, i, needs, current, locked, status }) => {
         const cleared = status === 'cleared';
-        // A level picked on its own always shows in full.
-        const folded = cleared && only === null && !unfolded.has(lv.id);
+        const folded = cleared && !unfolded.has(lv.id);
         const toggle = (): void =>
           setUnfolded((u) => {
             const next = new Set(u);
@@ -402,7 +489,7 @@ export function SkillDetail({ id }: { id: string }) {
             <div className="cut-inner cut-14 level-inner">
               {cleared ? (
                 // Cleared levels fold to this one line; tapping it opens or folds the level.
-                <h2>
+                <h2 className="level-pin">
                   <button type="button" className="level-head level-toggle" aria-expanded={!folded} onClick={toggle}>
                     <span className="level-name">
                       LV {i + 1} · {lv.name}
@@ -413,7 +500,7 @@ export function SkillDetail({ id }: { id: string }) {
                   </button>
                 </h2>
               ) : (
-                <div className="level-head">
+                <div className="level-head level-pin">
                   <h2 className={locked ? 'level-name dim' : 'level-name'}>
                     LV {i + 1} · {lv.name}
                   </h2>
